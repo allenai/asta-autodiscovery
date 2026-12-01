@@ -9,7 +9,7 @@ from autogen import GroupChat, GroupChatManager
 
 from autodiscovery.deduplication import dedupe
 from autodiscovery.nodes_to_csv import nodes_to_csv
-from autodiscovery.transitions import SpeakerSelector
+from autodiscovery.transitions import EXPERIMENT_MAX_USD, MAX_REVISIONS, SpeakerSelector
 
 
 def load_mcts_from_json(json_obj_or_file_or_dir, args=None, replay_mcts=True):
@@ -243,13 +243,15 @@ def get_msgs_from_latest_query(messages):
     return node_messages
 
 
-def setup_group_chat(agents, max_rounds):
+def setup_group_chat(agents, max_rounds, max_usd=EXPERIMENT_MAX_USD, max_revisions=MAX_REVISIONS):
     # Set up the group chat with agents and rules
     group_chat = GroupChat(
         agents=list(agents.values()),
         messages=[],
         max_round=max_rounds,
-        speaker_selection_method=SpeakerSelector().select_next_speaker,
+        speaker_selection_method=SpeakerSelector(
+            max_usd=max_usd, max_revisions=max_revisions
+        ).select_next_speaker,
     )
     chat_manager = GroupChatManager(groupchat=group_chat, llm_config=None)
     return group_chat, chat_manager

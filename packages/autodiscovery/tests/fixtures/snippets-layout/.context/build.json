@@ -1,0 +1,241 @@
+{
+ "model": "openai/gpt-4o",
+ "cost": {
+  "model": "openai/gpt-4o",
+  "audit_model": "anthropic/claude-sonnet-5-5",
+  "usd": 4.6,
+  "total_usd": 4.6,
+  "calls": 23,
+  "cached_calls": 0,
+  "max_usd": 20.0,
+  "stages": {
+   "auditor": {
+    "usd": 0.2,
+    "calls": 1,
+    "cached_calls": 0
+   },
+   "classifier (description)": {
+    "usd": 2.2,
+    "calls": 11,
+    "cached_calls": 0
+   },
+   "classifier (snippets)": {
+    "usd": 1.8,
+    "calls": 9,
+    "cached_calls": 0
+   },
+   "context_writer": {
+    "usd": 0.4,
+    "calls": 2,
+    "cached_calls": 0
+   }
+  }
+ },
+ "dataset": {
+  "name": "kano",
+  "titles": {
+   "report.pdf": "The Kano Valley Survey of Malaria"
+  }
+ },
+ "summary": {
+  "ocr_blocks": 9,
+  "picked": 5,
+  "snippets": 4,
+  "emptied": 1,
+  "removed": 3,
+  "passes": [
+   {
+    "pass": 1,
+    "read": 5,
+    "removed": 3
+   },
+   {
+    "pass": 2,
+    "read": 4,
+    "removed": 0
+   }
+  ],
+  "ignored_sentence_numbers": 0,
+  "description": {
+   "sections_given": 3,
+   "uncited_dropped": 3,
+   "passes": [
+    {
+     "pass": 1,
+     "read": 6,
+     "flagged": 1
+    },
+    {
+     "pass": 2,
+     "read": 5,
+     "flagged": 0
+    }
+   ],
+   "removed": [
+    {
+     "sentence": "S2.4",
+     "text": "Density rose sharply after the rains.",
+     "why": "a prevalence",
+     "stage": "classifier pass 1"
+    }
+   ]
+  }
+ },
+ "audit": {
+  "model": "anthropic/claude-sonnet-5-5",
+  "rounds": [
+   {
+    "round": 1,
+    "parts": 1,
+    "flags": 0,
+    "removed": 0
+   }
+  ],
+  "read": {
+   "snippets.json": "0aba429d4fd50e6de4c619bf1927739678462e14d31aa21d35fa230b1dc8cc13",
+   "metadata.json": "efe6e5f14e3b33519ced9e3f18bc9590a18b28aa54740cc005a7bf31175a090c"
+  },
+  "unlocated": []
+ },
+ "documents": {
+  "report.pdf": {
+   "sha1": "82acf853cbb01f62b783defede07bd71d6d06aaf",
+   "ocr": "82acf853cbb01f62b783defede07bd71d6d06aaf.json.gz"
+  }
+ },
+ "snippets": {
+  "E1": {
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 3,
+   "label": "text",
+   "box": [
+    0.1,
+    0.39286,
+    0.9,
+    0.47857
+   ],
+   "section": "METHODS"
+  },
+  "E2": {
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 4,
+   "label": "text",
+   "box": [
+    0.1,
+    0.5,
+    0.9,
+    0.58571
+   ],
+   "section": "METHODS"
+  },
+  "E3": {
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 5,
+   "label": "text",
+   "box": [
+    0.1,
+    0.60714,
+    0.9,
+    0.69286
+   ],
+   "section": "METHODS"
+  },
+  "E4": {
+   "doc": "report.pdf",
+   "page": 2,
+   "k": 1,
+   "label": "text",
+   "box": [
+    0.1,
+    0.17857,
+    0.9,
+    0.26429
+   ],
+   "section": "LIMITATIONS"
+  },
+  "E5": {
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 6,
+   "label": "table",
+   "box": [
+    0.1,
+    0.71429,
+    0.9,
+    0.8
+   ],
+   "section": "METHODS"
+  }
+ },
+ "removed": [
+  {
+   "id": "R1",
+   "snippet": "E1",
+   "n": 2,
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 3,
+   "box": [
+    0.1,
+    0.39286,
+    0.9,
+    0.47857
+   ],
+   "text": "Parasite prevalence was 42% in the wet season.",
+   "why": "a prevalence",
+   "stage": "classifier pass 1",
+   "marker": 0,
+   "blockOffset": {
+    "start": 39,
+    "end": 85
+   }
+  },
+  {
+   "id": "R2",
+   "snippet": "E2",
+   "n": 2,
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 4,
+   "box": [
+    0.1,
+    0.5,
+    0.9,
+    0.58571
+   ],
+   "text": "Density rose sharply after the rains.",
+   "why": "a prevalence",
+   "stage": "classifier pass 1",
+   "marker": 0,
+   "blockOffset": {
+    "start": 42,
+    "end": 79
+   }
+  },
+  {
+   "id": "R3",
+   "snippet": "E3",
+   "n": 1,
+   "doc": "report.pdf",
+   "page": 1,
+   "k": 5,
+   "box": [
+    0.1,
+    0.60714,
+    0.9,
+    0.69286
+   ],
+   "text": "Infection rose sharply in the first wet season.",
+   "why": "a prevalence",
+   "stage": "classifier pass 1",
+   "marker": null,
+   "blockOffset": {
+    "start": 0,
+    "end": 47
+   }
+  }
+ ]
+}

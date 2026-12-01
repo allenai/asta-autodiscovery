@@ -230,10 +230,17 @@ const assignAngularRanges = (
 
 type ExperimentGraphProps = {
     surprisalWidth?: number | null;
+    /**
+     * In the embedded report: the graph keeps itself centred as the panels beside it
+     * open, close and resize, and leaves its experiment count to the run view, which
+     * draws it there as the button that shows and hides the run panel.
+     */
+    embedded?: boolean;
 };
 
 export const ExperimentGraph = memo(function ExperimentGraph({
     surprisalWidth,
+    embedded = false,
 }: ExperimentGraphProps = {}) {
     const { experiments, selectedExperiment, selectExperiment } = useRunExperiments();
     const { bookmarkedExperimentIds } = useExperimentBookmarks();
@@ -687,6 +694,16 @@ export const ExperimentGraph = memo(function ExperimentGraph({
             });
     };
 
+    // Embedded, the open panels change the graph's room: keep it centred in what is left.
+    const isEmbedded = embedded;
+    useEffect(() => {
+        if (!isEmbedded || !svgRef.current || !zoomBehaviorRef.current || !dimensions) return;
+        d3.select(svgRef.current).call(
+            zoomBehaviorRef.current.transform,
+            d3.zoomIdentity.translate(dimensions.width / 2, dimensions.height / 2)
+        );
+    }, [isEmbedded, dimensions]);
+
     // Handle empty state
     if (experiments.length === 0) {
         return (
@@ -705,11 +722,14 @@ export const ExperimentGraph = memo(function ExperimentGraph({
             <StyledSVG ref={svgRef} />
 
             {/* Stats Overlay */}
-            <StatsOverlay>
-                <Typography variant="caption" sx={{ color: '#0fcb8c' }}>
-                    {experiments.length} {experiments.length === 1 ? 'experiment' : 'experiments'}
-                </Typography>
-            </StatsOverlay>
+            {!embedded && (
+                <StatsOverlay>
+                    <Typography variant="caption" sx={{ color: '#0fcb8c' }}>
+                        {experiments.length}{' '}
+                        {experiments.length === 1 ? 'experiment' : 'experiments'}
+                    </Typography>
+                </StatsOverlay>
+            )}
 
             {/* Color Legend */}
             <LegendOverlay>

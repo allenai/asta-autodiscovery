@@ -10,15 +10,17 @@ from datetime import datetime
 from time import time
 
 from autodiscovery import datalib, llm
-from autodiscovery.agents import get_agents
+from autodiscovery.agents import check_code_execution, get_agents, read_prompt_overrides
 from autodiscovery.args import EMBEDDING_MODEL_ENV, MODEL_ENV, ArgParser
 from autodiscovery.beliefs import calculate_prior_and_posterior_beliefs
 from autodiscovery.dataset import (
     get_datasets_fpaths,
     get_load_dataset_experiment,
+    link_dataset,
     resolve_local_dataset_source,
 )
 from autodiscovery.future_utils import gather_completed_futures
+from autodiscovery.harness import make_harness
 from autodiscovery.llm_usage import (
     UsageTracker,
     clear_ag2_usage_context,
@@ -47,6 +49,12 @@ from autodiscovery.mcts_utils import (
     setup_group_chat,
 )
 from autodiscovery.report import VIEWER_HTML, generate_report
+from autodiscovery.transitions import (
+    EXPERIMENT_MAX_USD,
+    MAX_REVISIONS,
+    agents_spend,
+    may_revise,
+)
 
 
 def _update_report(log_dirname: str, status: str) -> bool:
@@ -304,6 +312,121 @@ def compute_and_store_reward(
         # TODO: Update all past nodes with the new surprisal set
 
 
+def _agent_reply(agent, messages):
+    """One structured reply from an AG2 agent over a transcript, as text."""
+    reply = agent.generate_reply(messages=messages)
+    if isinstance(reply, dict):
+        reply = reply.get("content", "")
+    return reply if isinstance(reply, str) else json.dumps(reply)
+
+
+def node_messages_for(root, node, k_parents, is_threaded=False) -> list[dict]:
+    """The messages an experiment's agents are given before any of them speaks.
+
+    Below level 1, the first is the dataset-loading experiment's context, which holds the dataset metadata
+    (with its description, the largest part of every prompt): the same message for every experiment of a run.
+    After each agent's own system prompt it is a stable prefix, which a provider's prompt cache reuses from one
+    experiment to the next; everything that varies (the contexts on the path to the node, then its query)
+    comes after it.
+    """
+    node_context = []
+    if node.level > 1:
+        if root.children:
+            root_context = root.children[0].get_context(include_code_output=True)
+            if root_context is not None:
+                node_context.append(root_context)
+        path_context = node.get_path_context(k=k_parents - 1, skip_root=True) or []
+        node_context.extend(context for context in path_context if context is not None)
+    messages = [
+        {"name": "user_proxy", "role": "user", "content": "PREVIOUS EXPLORATION:\n\n" + n}
+        for n in node_context
+    ]
+    messages.append(
+        {
+            "name": "user_proxy",
+            "role": "user",
+            "content": node.query
+            + (
+                "\n\nNote for the programmer: Dataset files are present one level above the current "
+                "working directory."
+                if is_threaded
+                else ""
+            ),
+        }
+    )
+    return messages
+
+
+def run_node_with_harness(
+    harness_obj,
+    agent_objs,
+    node_messages,
+    node,
+    *,
+    max_usd=EXPERIMENT_MAX_USD,
+    max_revisions=MAX_REVISIONS,
+    usage_log,
+):
+    """Run one experiment node with an external harness, keeping AutoDS's own review loop.
+
+    The harness writes and runs the analysis; AutoDS's reviewer judges it, its reviser revises the plan
+    when something is blocking (continuing the same agent session) up to ``max_revisions`` times and while
+    the experiment has spent less than ``max_usd`` (the harness's attempts and AutoDS's agents together),
+    whichever ends first, and its generator proposes the next experiments. Returns the node's messages in the group-chat shape.
+    """
+    from autodiscovery.structured_outputs import review_succeeded
+
+    system = agent_objs["experiment_programmer"].system_message
+    context = "\n\n".join(m["content"] for m in node_messages)
+    msgs = list(node_messages)
+    feedback = None
+    agents_before, harness_spent = agents_spend(agent_objs.values()), 0.0
+    revision = -1
+    while True:
+        revision += 1
+        res = harness_obj.run(system, context, feedback)
+        harness_spent += float((res.usage or {}).get("cost_usd") or 0.0)
+        with open(usage_log, "a") as f:
+            f.write(json.dumps({"node_id": node.id, "attempt": revision, **res.usage}) + "\n")
+        msgs += [
+            {
+                "name": "experiment_programmer",
+                "role": "user",
+                "content": json.dumps({"code": res.code}),
+            },
+            {
+                "name": "code_executor",
+                "role": "user",
+                "content": f"exitcode: {0 if res.success else 1}\nCode output: {res.output}",
+            },
+            {
+                "name": "experiment_code_analyst",
+                "role": "user",
+                "content": json.dumps({"analysis": res.analysis, "success": res.success}),
+            },
+        ]
+        review = _agent_reply(agent_objs["experiment_reviewer"], msgs)
+        msgs.append({"name": "experiment_reviewer", "role": "user", "content": review})
+        try:
+            passed = review_succeeded(json.loads(review), default=True)
+        except json.JSONDecodeError:
+            passed = False
+        spent = harness_spent + agents_spend(agent_objs.values()) - agents_before
+        if passed or not may_revise(spent, max_usd, revision, max_revisions):
+            break
+        revised = _agent_reply(agent_objs["experiment_reviser"], msgs)
+        msgs.append({"name": "experiment_reviser", "role": "user", "content": revised})
+        feedback = f"REVIEW:\n{review}\n\nREVISED EXPERIMENT PLAN:\n{revised}"
+    msgs.append(
+        {
+            "name": "experiment_generator",
+            "role": "user",
+            "content": _agent_reply(agent_objs["experiment_generator"], msgs),
+        }
+    )
+    return get_msgs_from_latest_query(msgs)
+
+
 def run_mcts(
     root,
     nodes_by_level,
@@ -315,6 +438,7 @@ def run_mcts(
     belief_model_name,
     vision_model,
     embedding_model,
+    generator_model_name=None,
     embedding_dimensions=None,
     max_iterations=100,
     branching_factor=8,
@@ -347,6 +471,12 @@ def run_mcts(
     batch_size=1,
     n_threads=1,
     agent_usage_mode: str = "per_response",
+    experiment_max_usd=EXPERIMENT_MAX_USD,
+    max_revisions=MAX_REVISIONS,
+    prompt_dir=None,
+    sandbox_packages=None,
+    harness="native",
+    harness_model=None,
 ):
     """Run AutoDS exploration. In MCTS, root node level=0 is a dummy node with no experiment, level=1 is the first real node with the dataset loading experiment, levels > 1 are the actual MCTS nodes with hypotheses and experiments.
 
@@ -395,6 +525,14 @@ def run_mcts(
         agent_usage_mode: Tracking mode for agents chat usage. ``per_response`` records
             usage from each AG2 model response. ``summary_delta`` records usage from
             AG2 usage-summary deltas.
+        experiment_max_usd: What one experiment may spend, in USD, before a rejected
+            experiment stops being revised, re-run and re-reviewed. A node still rejected
+            then is marked unsuccessful.
+        max_revisions: How many times one rejected experiment may be revised; revisions stop
+            at this count or at ``experiment_max_usd``, whichever comes first.
+        prompt_dir: Optional directory of per-agent system-prompt overrides
+            (``<agent>.md`` appends, ``<agent>.replace.md`` replaces).
+        sandbox_packages: Extra pip packages for the code sandbox.
     """
 
     def _get_executor_rich_outputs(code_executor_agent) -> list:
@@ -445,7 +583,7 @@ def run_mcts(
         # For Modal sandbox, files are in GCS and will be mounted directly.
         # For local/process backends, ensure every dataset is reachable from
         # work_dir so that the sandbox (which chdir's there) can find files.
-        # We symlink anything that isn't already under work_dir.
+        # We link anything that isn't already under work_dir.
         if backend != "modal":
             for dataset_fpath in dataset_paths:
                 # Resolve to the real file (handles the webstack's data/ layout).
@@ -455,13 +593,22 @@ def run_mcts(
                     continue
                 dst = os.path.join(work_dir, os.path.basename(dataset_fpath))
                 if not os.path.lexists(dst):
-                    os.symlink(abs_src, dst)
+                    link_dataset(abs_src, dst)
+            # Fail now, before any model call, if a cell cannot run here: a
+            # broken environment would otherwise fail every experiment in turn.
+            check_code_execution(
+                backend,
+                work_dir,
+                [os.path.basename(p) for p in dataset_paths],
+                timeout=code_timeout,
+            )
 
         base_agent_objs = None
         if n_threads <= 1:
             base_agent_objs = get_agents(
                 work_dir,
                 model_name=model_name,
+                generator_model_name=generator_model_name,
                 temperature=temperature,
                 reasoning_effort=reasoning_effort,
                 branching_factor=branching_factor,
@@ -472,6 +619,8 @@ def run_mcts(
                 bucket_path=bucket_path,
                 dataset_paths=dataset_paths,
                 datalib_dirs=datalib_dirs,
+                prompt_dir=prompt_dir,
+                sandbox_packages=sandbox_packages,
                 vision_model=vision_model,
                 usage_tracker=usage_tracker,
             )
@@ -588,83 +737,85 @@ def run_mcts(
                     logger_obj.level = node.level
                     logger_obj.node_idx = node.node_idx
 
-                    # Load previous explorations (make sure the root is always included)
-                    node_context = []
-                    if node.level > 1:
-                        if root.children:
-                            root_context = root.children[0].get_context(include_code_output=True)
-                            if root_context is not None:
-                                node_context.append(root_context)
-                        path_context = node.get_path_context(k=k_parents - 1, skip_root=True) or []
-                        node_context.extend(
-                            context for context in path_context if context is not None
-                        )
-
-                    node_messages = [
-                        {
-                            "name": "user_proxy",
-                            "role": "user",
-                            "content": "PREVIOUS EXPLORATION:\n\n" + n,
-                        }
-                        for n in node_context
-                    ]
-                    node_messages += [
-                        {
-                            "name": "user_proxy",
-                            "role": "user",
-                            "content": node.query
-                            + (
-                                "\n\nNote for the programmer: Dataset files are present one level above the current "
-                                "working directory."
-                                if is_threaded
-                                else ""
-                            ),
-                        }
-                    ]
-
-                    # Set up the group chat
-                    groupchat, chat_manager = setup_group_chat(agent_objs, max_rounds)
-                    _, last_message = chat_manager.resume(messages=node_messages)
-                    agent_usage_before = None
-                    if agent_usage_mode == "summary_delta":
-                        agent_usage_before = snapshot_agents_actual_usage(agent_objs)
-                    _set_executor_usage_context(agent_objs["code_executor"], node.id)
-                    if agent_usage_mode == "per_response":
-                        set_ag2_usage_context(node_id=node.id, component="agents.chat")
+                    node_messages = node_messages_for(root, node, k_parents, is_threaded)
 
                     # Track time per node
                     _node_start_time = time()
 
-                    # Execute current experiment and generate new experiments
-                    try:
-                        user_proxy_local.initiate_chat(
-                            recipient=chat_manager,
-                            message=last_message,
-                            clear_history=False,
+                    if harness != "native":
+                        harness_obj = make_harness(
+                            harness,
+                            model=harness_model or model_name,
+                            work_root=os.path.join(log_dirname, "harness"),
+                            dataset_paths=dataset_paths,
+                            datalib_dirs=datalib_dirs,
+                            timeout_min=max(1, code_timeout // 60),
                         )
-                    finally:
+                        harness_obj.start(node.id)
                         if agent_usage_mode == "per_response":
-                            clear_ag2_usage_context()
+                            set_ag2_usage_context(node_id=node.id, component="agents.chat")
+                        try:
+                            node.messages = run_node_with_harness(
+                                harness_obj,
+                                agent_objs,
+                                node_messages,
+                                node,
+                                max_usd=experiment_max_usd,
+                                max_revisions=max_revisions,
+                                usage_log=os.path.join(log_dirname, "harness_usage.jsonl"),
+                            )
+                        finally:
+                            if agent_usage_mode == "per_response":
+                                clear_ag2_usage_context()
+                        logger_obj.log_node(
+                            node.level, node.node_idx, json.dumps(node.messages, indent=1)
+                        )
+                    else:
+                        # Set up the group chat
+                        groupchat, chat_manager = setup_group_chat(
+                            agent_objs,
+                            max_rounds,
+                            max_usd=experiment_max_usd,
+                            max_revisions=max_revisions,
+                        )
+                        _, last_message = chat_manager.resume(messages=node_messages)
+                        agent_usage_before = None
+                        if agent_usage_mode == "summary_delta":
+                            agent_usage_before = snapshot_agents_actual_usage(agent_objs)
+                        _set_executor_usage_context(agent_objs["code_executor"], node.id)
+                        if agent_usage_mode == "per_response":
+                            set_ag2_usage_context(node_id=node.id, component="agents.chat")
 
-                    if agent_usage_mode == "summary_delta":
-                        assert agent_usage_before is not None
-                        agent_usage_after = snapshot_agents_actual_usage(agent_objs)
-                        usage_tracker.record_agent_usage_deltas(
-                            agent_usage_before,
-                            agent_usage_after,
-                            node_id=node.id,
-                            component="agents.chat",
+                        # Execute current experiment and generate new experiments
+                        try:
+                            user_proxy_local.initiate_chat(
+                                recipient=chat_manager,
+                                message=last_message,
+                                clear_history=False,
+                            )
+                        finally:
+                            if agent_usage_mode == "per_response":
+                                clear_ag2_usage_context()
+
+                        if agent_usage_mode == "summary_delta":
+                            assert agent_usage_before is not None
+                            agent_usage_after = snapshot_agents_actual_usage(agent_objs)
+                            usage_tracker.record_agent_usage_deltas(
+                                agent_usage_before,
+                                agent_usage_after,
+                                node_id=node.id,
+                                component="agents.chat",
+                            )
+
+                        # Store the raw message logs for the node
+                        logger_obj.log_node(
+                            node.level,
+                            node.node_idx,
+                            chat_manager.messages_to_string(groupchat.messages),
                         )
 
-                    # Store the raw message logs for the node
-                    logger_obj.log_node(
-                        node.level,
-                        node.node_idx,
-                        chat_manager.messages_to_string(groupchat.messages),
-                    )
-
-                    # Get messages starting from the current query and update the node
-                    node.messages = get_msgs_from_latest_query(groupchat.messages)
+                        # Get messages starting from the current query and update the node
+                        node.messages = get_msgs_from_latest_query(groupchat.messages)
                     node.read_experiment_from_messages(
                         store_new_experiments=not (
                             node.level == 1 and _warmstart_experiments is not None
@@ -758,6 +909,7 @@ def run_mcts(
                         thread_local.agent_objs = get_agents(  # noqa: B023
                             thread_work_dir,
                             model_name=model_name,
+                            generator_model_name=generator_model_name,
                             temperature=temperature,
                             reasoning_effort=reasoning_effort,
                             branching_factor=branching_factor,
@@ -768,6 +920,8 @@ def run_mcts(
                             bucket_path=bucket_path,
                             dataset_paths=dataset_paths,
                             datalib_dirs=datalib_dirs,
+                            prompt_dir=prompt_dir,
+                            sandbox_packages=sandbox_packages,
                             vision_model=vision_model,
                             usage_tracker=usage_tracker,
                         )
@@ -811,6 +965,7 @@ def run_mcts(
                     base_agent_objs = get_agents(
                         work_dir,
                         model_name=model_name,
+                        generator_model_name=generator_model_name,
                         temperature=temperature,
                         reasoning_effort=reasoning_effort,
                         branching_factor=branching_factor,
@@ -821,6 +976,8 @@ def run_mcts(
                         bucket_path=bucket_path,
                         dataset_paths=dataset_paths,
                         datalib_dirs=datalib_dirs,
+                        prompt_dir=prompt_dir,
+                        sandbox_packages=sandbox_packages,
                         vision_model=vision_model,
                         usage_tracker=usage_tracker,
                     )
@@ -914,12 +1071,16 @@ def resolve_model_args(args) -> None:
             f"No model chosen. Pass --model <provider>/<model> or set {MODEL_ENV}; "
             "see the quick start for the variables each provider needs."
         )
+    if not getattr(args, "generator_model", None):
+        args.generator_model = args.model
     if not args.belief_model:
         args.belief_model = args.model
     if not args.vision_model:
         args.vision_model = args.model
 
     llm.validate(args.model, flag="--model")
+    if args.generator_model != args.model:
+        llm.validate(args.generator_model, flag="--generator_model")
     llm.validate(args.belief_model, flag="--belief_model")
     llm.validate(args.vision_model, flag="--vision_model", require_vision=True)
 
@@ -988,6 +1149,19 @@ def main(args) -> str:
     if datalib_manifests:
         with open(os.path.join(log_dirname, "datalib_manifest.json"), "w") as f:
             json.dump([m.to_dict() for m in datalib_manifests], f, indent=2)
+    # Read prompt overrides now, so a bad directory fails before any work, and keep
+    # the text the agents were given alongside the results.
+    if args.prompt_dir:
+        prompt_overrides = read_prompt_overrides(args.prompt_dir)
+        with open(os.path.join(log_dirname, "prompt_overrides.json"), "w") as f:
+            json.dump(
+                {
+                    name: {"mode": mode, "text": text}
+                    for name, (mode, text) in prompt_overrides.items()
+                },
+                f,
+                indent=2,
+            )
     load_dataset_experiment = get_load_dataset_experiment(
         dataset_paths,
         dataset_metadata,
@@ -1100,6 +1274,7 @@ def main(args) -> str:
             n_belief_samples=args.n_belief_samples,
             k_parents=args.k_parents,
             model_name=args.model,
+            generator_model_name=args.generator_model,
             embedding_model=args.embedding_model,
             embedding_dimensions=getattr(args, "embedding_dimensions", None),
             belief_model_name=args.belief_model,
@@ -1128,6 +1303,12 @@ def main(args) -> str:
             batch_size=args.batch_size,
             n_threads=args.n_threads,
             agent_usage_mode=args.agent_usage_mode,
+            experiment_max_usd=args.experiment_max_usd,
+            max_revisions=args.max_revisions,
+            harness=args.harness,
+            harness_model=args.harness_model,
+            prompt_dir=args.prompt_dir,
+            sandbox_packages=getattr(args, "sandbox_package", None),
         )
     except Exception:
         _update_report(log_dirname, "FAILED")

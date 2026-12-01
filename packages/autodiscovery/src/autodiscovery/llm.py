@@ -395,15 +395,55 @@ def complete(model: str, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
         A litellm ``ModelResponse``, which is OpenAI-shaped.
     """
     litellm = _configure()
-    return call_with_backoff(
-        lambda: litellm.completion(
-            model=model,
-            messages=messages,
-            timeout=REQUEST_TIMEOUT_S,
-            **kwargs,
-        ),
-        label=f"completion(model={model})",
-    )
+
+    def call(**kw: Any) -> Any:
+        return call_with_backoff(
+            lambda: litellm.completion(
+                model=model, messages=messages, timeout=REQUEST_TIMEOUT_S, **kw
+            ),
+            label=f"completion(model={model})",
+        )
+
+    n = kwargs.get("n") or 1
+    if n > 1 and model in _NO_N_MODELS:
+        return _merge_single_samples(
+            [call(**{k: v for k, v in kwargs.items() if k != "n"}) for _ in range(n)]
+        )
+    try:
+        return call(**kwargs)
+    except Exception as e:  # noqa: BLE001
+        # Compatibility: some models reject `n` outright ("Unsupported parameter: 'n'"). Ask for the
+        # samples one at a time and merge them, so callers still get n choices.
+        if n > 1 and "'n'" in str(e) and "nsupported" in str(e):
+            _NO_N_MODELS.add(model)
+            return _merge_single_samples(
+                [call(**{k: v for k, v in kwargs.items() if k != "n"}) for _ in range(n)]
+            )
+        raise
+
+
+_NO_N_MODELS: set[str] = set()
+
+
+def _merge_single_samples(responses: list[Any]) -> Any:
+    """Combine n single-choice responses into one response with n choices and summed usage."""
+    first = responses[0]
+    choices = []
+    for i, r in enumerate(responses):
+        c = r.choices[0]
+        c.index = i
+        choices.append(c)
+    first.choices = choices
+    usage = getattr(first, "usage", None)
+    if usage is not None:
+        for attr in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            if hasattr(usage, attr):
+                setattr(
+                    usage,
+                    attr,
+                    sum((getattr(getattr(r, "usage", None), attr, 0) or 0) for r in responses),
+                )
+    return first
 
 
 def embed(model: str, inputs: list[str], **kwargs: Any) -> Any:

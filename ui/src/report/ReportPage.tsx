@@ -29,6 +29,16 @@ declare global {
 const noop = () => {};
 
 /**
+ * Embedded: the report framed by another page (`?embed=1` on its URL), as the page
+ * over a run's files does (autodiscovery.context). The run panel is then closed
+ * until its toggle on the graph opens it, the experiment panel starts at two thirds
+ * of the width, and the chosen experiment is said to, and taken from, the parent
+ * (see RunViewContent). Opened on its own, the report is as it always was.
+ */
+const isEmbedded =
+    window.parent !== window && new URLSearchParams(window.location.search).has('embed');
+
+/**
  * Load data.js again. A script tag, not fetch(): a page opened from file:// may
  * load scripts beside it but not fetch them. The query string keeps a browser
  * from reusing the copy it already has.
@@ -98,6 +108,7 @@ export default function ReportPage() {
                             canStop={false}
                             cancelling={false}
                             handleStop={noop}
+                            embedded={isEmbedded}
                             experimentsLabel={
                                 run.stats?.requestedExperiments === 1 ? 'experiment' : 'experiments'
                             }

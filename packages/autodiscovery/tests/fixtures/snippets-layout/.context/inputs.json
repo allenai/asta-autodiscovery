@@ -1,0 +1,9 @@
+{
+ "files": {
+  "ocr/report.json.gz": "12ce00adff50be11c1ebfcc6d5bee3e21fc4abb041db3b9118b898231c8df565",
+  "source/kano_project/data/kano.db": "4d089cf2435e2488b168f8cab8758b8723e178f0ec8cc1e02b0f98b29cab4e02",
+  "source/kano_project/scripts/loader.py": "0bce080c668cb82bfdeb1e8fae09b9580f31bddbd4650726e771decd7c399d19",
+  "withheld/report.pdf": "a27e55139233e8866c03b30d297269bcac0f49851848c02eb82e3a4ad7efa051"
+ },
+ "hash": "70d645597839216996ae47e5a98c5593d37cfe10a121276039b01e4e8d2d61e1"
+}

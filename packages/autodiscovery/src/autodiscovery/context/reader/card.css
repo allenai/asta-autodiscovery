@@ -1,0 +1,302 @@
+/* Data card page: the card as one document (Context, Description, Literature, Findings) and, when opened,
+   the source PDF beside it. Local fonts only: nothing is fetched. */
+:root{
+  /* Ai2's design tokens (allenai/varnish, packages/varnish-theme/tokens/color/base.cjs); every colour below is one */
+  --v-green-100:#0fcb8c;--v-green-60:#6fe0ba;--v-green-40:#9fead1;--v-green-30:#b7efdd;--v-green-20:#cff5e8;
+  --v-pink-100:#f0529c;--v-pink-40:#f9bad7;--v-pink-20:#fcdceb;--v-error-red-100:#fd4645;--v-error-red-60:#fe908f;--v-error-red-20:#ffdada;
+  --v-extra-dark-teal-100:#032629;--v-dark-teal-100:#0a3235;--v-teal-100:#105257;--v-cream-100:#faf2e9;
+  --v-info-blue-100:#2a88ef;--v-info-blue-60:#7fb8f5;--v-warning-orange-100:#ffa31c;--v-warning-orange-60:#ffc877;
+  --v-warning-orange-20:#ffedd2;--v-gray-80:#5d5d5d;--v-gray-50:#999999;--v-gray-20:#d6d6d6;
+  color-scheme:light dark;
+  --bg:#faf2e9;           /* cream */
+  --panel:#faf2e9;
+  --ink:#0a3235;          /* dark teal */
+  --muted:#5d5d5d;
+  --sub-04:#0326290a;
+  --sub-10:#0326291a;
+  --rule:#03262933;
+  --t1:#105257;           /* context: teal */
+  --t1-soft:#1052571f;
+  --t2:#f0529c;           /* quotes: pink */
+  --t2-soft:#f0529c1f;
+  --t3:#0fcb8c;           /* source: green */
+  --t3-soft:#0fcb8c1f;
+  --tr:var(--v-dark-teal-100);  /* table transcription: on a warning-orange tint */
+  --tr-soft:var(--v-warning-orange-20);
+  --p:#2a88ef;            /* measurements: blue */
+  --p-soft:#2a88ef1a;
+  --hl:#ffa31c4d;
+  --rm:var(--v-error-red-100);  /* removed / findings: red */
+  --rm-soft:#fd464514;
+  --pad:clamp(12px,1.6vw,22px);
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#032629;--panel:#032629;--ink:#faf2e9;--muted:#faf2e999;
+  --sub-04:#faf2e90a;--sub-10:#faf2e91a;--rule:#faf2e933;
+  --t1:#faf2e9;--t1-soft:#faf2e91f;--t2:#f0529c;--t2-soft:#f0529c2e;
+  --t3:#0fcb8c;--t3-soft:#0fcb8c2e;--tr:var(--v-warning-orange-60);--tr-soft:#ffa31c24;
+  --p:var(--v-info-blue-60);--p-soft:#7fb8f52e;--hl:#ffa31c40;--rm:#fd4645;--rm-soft:#fd464524;
+}}
+:root[data-theme=dark]{
+  --bg:#032629;--panel:#032629;--ink:#faf2e9;--muted:#faf2e999;
+  --sub-04:#faf2e90a;--sub-10:#faf2e91a;--rule:#faf2e933;
+  --t1:#faf2e9;--t1-soft:#faf2e91f;--t2:#f0529c;--t2-soft:#f0529c2e;
+  --t3:#0fcb8c;--t3-soft:#0fcb8c2e;--tr:var(--v-warning-orange-60);--tr-soft:#ffa31c24;
+  --p:var(--v-info-blue-60);--p-soft:#7fb8f52e;--hl:#ffa31c40;--rm:#fd4645;--rm-soft:#fd464524;
+}
+:root[data-theme=dark]{color-scheme:dark}
+:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:clamp(14px,.92vw,16px)/1.55 Manrope,Arial,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1,h2,h3,h4{font-weight:700;letter-spacing:-.01em;line-height:1.25;font-family:inherit}
+a{color:var(--t1);text-underline-offset:2px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--t2);outline-offset:2px}
+
+/* Top bar: title, section links, theme */
+.top{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;padding:7px var(--pad);border-bottom:1px solid var(--rule)}
+.top h1{font-size:clamp(15px,1.25vw,19px);margin:0}
+.secs{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:13px;font-weight:700}
+.secs a{text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;padding:1px 0}
+.secs a:hover{color:var(--ink)}
+.secs .s1{border-color:var(--t1)}.secs .s2{border-color:var(--p)}.secs .s3{border-color:var(--t2)}.secs .s4{border-color:var(--rm)}
+#theme{font:700 12px/1.6 Manrope,Arial,sans-serif;color:var(--muted);background:none;border:1px solid var(--rule);
+  border-radius:4px;padding:2px 10px;cursor:pointer;margin-left:auto}
+#theme:hover{background:var(--sub-04);color:var(--ink)}
+
+/* The view: the document, and the viewer when open */
+.view{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.view.with-viewer{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+.doc{min-height:0;overflow:auto;outline:none}
+.docin{max-width:780px;margin:0 auto;padding:6px var(--pad) 40vh}
+.with-viewer .docin{max-width:none}
+
+/* Sections: one running document */
+.sec{margin:0 0 8px;scroll-margin-top:8px}
+.sec>h2{font-size:1.25em;margin:18px 0 2px;padding-left:9px;border-left:4px solid var(--t1)}
+.sec-description>h2{border-color:var(--p)}.sec-literature>h2{border-color:var(--t2)}.sec-findings>h2{border-color:var(--rm)}
+.lede{margin:0 0 6px 13px;font-size:.85em;color:var(--muted)}
+.sec h3{font-size:1em;margin:12px 0 3px;scroll-margin-top:8px}
+.sec p{margin:0 0 6px}
+.sent{border-radius:2px;transition:background .2s}
+.sent.on{background:var(--t1-soft)}
+
+/* Description */
+.runin b{font-weight:700}
+.runin b code{font-weight:700}
+.facts{margin:4px 0 8px;padding-left:0;list-style:none}
+.facts li{margin:0 0 4px;overflow-wrap:anywhere;scroll-margin-top:30vh;border-radius:3px}
+.fact.on{background:var(--p-soft)}
+
+/* Literature: quotes as running paragraphs */
+.q{margin:0 0 7px;overflow-wrap:anywhere;white-space:pre-wrap;cursor:pointer;border-radius:3px;scroll-margin-top:30vh}
+.q:hover{background:var(--sub-04)}
+.q.on{background:var(--t2-soft)}
+.q .src{color:var(--muted);font-size:.85em;white-space:normal}
+.q.tr{white-space:normal;padding:4px 0}
+.trlab{display:inline-block;font:700 10px/1.5 Manrope,Arial,sans-serif;color:var(--tr);border:1px solid var(--tr);border-radius:3px;padding:0 5px;margin:0 0 2px}
+.tmark{color:var(--muted);font-style:italic}
+
+/* Findings */
+.findings{margin:4px 0;padding-left:1.6em}
+.finding{margin:0 0 7px;scroll-margin-top:30vh;border-radius:3px;padding:1px 2px}
+.finding.on{background:var(--rm-soft)}
+.ftext{overflow-wrap:anywhere}
+.fmeta{font-size:.82em;color:var(--muted)}
+.linkish{all:unset;cursor:pointer;color:var(--t1);text-decoration:underline;text-underline-offset:2px}
+
+.prov{margin:28px 0 0;padding-top:8px;border-top:1px solid var(--rule);font-size:.82em;color:var(--muted)}
+.prov p{margin:0 0 3px}
+.prov .ver{word-break:break-all}
+
+/* Citations and marks */
+.chip{display:inline-block;font:700 10.5px/1.45 Manrope,Arial,sans-serif;border:1px solid var(--t2);border-radius:4px;
+  padding:0 5px;margin:0 1px;color:var(--ink);background:var(--t2-soft);cursor:pointer;white-space:nowrap;text-decoration:none;vertical-align:1px}
+.chip.P{border-color:var(--p);background:var(--p-soft)}
+.chip:focus-visible{outline:2px solid var(--t3);outline-offset:2px}
+.chip.on{box-shadow:inset 0 0 0 1px var(--t2)}
+.chip.P.on{box-shadow:inset 0 0 0 1px var(--p)}
+.rm{color:var(--ink);font:.8em "Roboto Mono",ui-monospace,Menlo,monospace;white-space:nowrap;text-decoration:underline 2px var(--rm);text-underline-offset:3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+code{font:.88em "Roboto Mono",ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:.82em;margin:4px 0 8px}
+th,td{border-bottom:1px solid var(--rule);padding:2px 6px;text-align:left;vertical-align:top}
+.scroll th,.scroll td{overflow-wrap:normal;word-break:normal;white-space:normal;min-width:4em}
+.note{font-size:.85em;color:var(--muted);margin:6px 0}
+.flash{animation:fl 1.6s}
+@keyframes fl{from{background:var(--hl)}to{background:transparent}}
+@media(prefers-reduced-motion:reduce){.flash{animation:none}}
+
+/* The card popover */
+.pop{position:fixed;z-index:20;max-width:min(440px,92vw);background:var(--panel);color:var(--ink);border:1px solid var(--rule);
+  border-radius:6px;box-shadow:0 6px 24px #0326293d;padding:9px 11px;font-size:13px;line-height:1.45}
+.phead{font-weight:700;margin-bottom:4px}
+.pq.is-quote::before{content:"\201C"}.pq.is-quote::after{content:"\201D"}
+.pq{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.pmeta{color:var(--muted);font-size:.9em;margin-top:5px}
+.pbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:7px}
+.pbtn{font:700 12px/1.5 Manrope,Arial,sans-serif;border:1px solid var(--rule);background:none;color:var(--ink);border-radius:4px;padding:2px 9px;cursor:pointer}
+.pbtn.primary{border-color:var(--t3);background:var(--t3-soft)}
+.pbtn:hover{background:var(--sub-10)}
+.uses{margin:0;padding:0;list-style:none;max-height:45vh;overflow:auto}
+.uses li{margin:3px 0}
+.use{all:unset;cursor:pointer;display:block;padding:2px 4px;border-radius:3px;overflow-wrap:anywhere}
+.use:hover{background:var(--sub-10)}
+.use b{color:var(--t1)}
+
+/* The viewer */
+.viewer{min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--rule)}
+.viewer[hidden]{display:none}
+.vbar{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--rule);font-size:12px}
+.vlab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 8em;min-width:0}
+.vsp{flex:0 0 0}
+.vb{font:700 12px/1.5 Manrope,Arial,sans-serif;border:1px solid var(--rule);background:none;color:var(--ink);border-radius:4px;padding:1px 8px;cursor:pointer}
+.vb:disabled{opacity:.4;cursor:default}
+.vb.on{background:var(--t3-soft);border-color:var(--t3)}
+.pgl{color:var(--muted);white-space:nowrap}
+.vbody{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px;touch-action:pan-x pan-y}
+.pstage{position:relative;margin:0 auto;box-shadow:0 0 0 1px var(--rule);background:#fff}
+.pstage{overflow:hidden}
+.pscroll{display:flex;flex-direction:column;align-items:center;gap:14px;padding-bottom:40vh}
+.pslot{flex:none;background:#fff}
+.vb.zl{min-width:52px;font-variant-numeric:tabular-nums}
+.ppin{position:absolute}
+.pstage canvas{display:block}
+.pov{position:absolute;inset:0}
+/* Quotes on the page, as OlmoTrace marks spans (ai2 playground): a highlighter fill in the secondary green, the
+   open one strongest, multiplied onto the paper so the print stays black; no outlines; removed sentences in red */
+.bx{position:absolute;cursor:pointer;border-radius:1px;mix-blend-mode:multiply}
+.bx.oth{background:var(--v-green-20);box-shadow:inset 0 -2px 0 var(--v-green-60)}
+.bx.cur{background:var(--v-green-40);box-shadow:inset 0 -2px 0 var(--v-green-100);z-index:1}
+/* Beside a run: what its experiments cite in Asta pink; the rest of the bundle only underlined in green */
+.pdf-only .bx.oth{background:transparent;box-shadow:inset 0 -1.5px 0 var(--v-green-60)}
+/* not cited by the context: grey */
+.pdf-only .bx.oth.idle{box-shadow:inset 0 -1.5px 0 var(--v-gray-50)}
+.pdf-only .bx.oth.idle:hover{background:var(--v-gray-20)}
+.pdf-only .bx.blk.idle{border-left-color:var(--v-gray-50)}
+.pdf-only .bx.oth.used{background:transparent;box-shadow:inset 0 -2.5px 0 var(--v-pink-100)}
+/* the open one is underlined as the rest, and outlined (.bxcur): never filled */
+.pdf-only .bx.cur{background:transparent;box-shadow:inset 0 -1.5px 0 var(--v-green-60)}
+.pdf-only .bx.cur.idle{box-shadow:inset 0 -1.5px 0 var(--v-gray-50)}
+.pdf-only .bx.cur.used{box-shadow:inset 0 -2.5px 0 var(--v-pink-100)}
+.pdf-only .bx.oth:hover{background:var(--v-green-20)}
+.pdf-only .bx.used:hover{background:var(--v-pink-20)}
+.bx.rm{background:var(--v-error-red-20);box-shadow:inset 0 -2px 0 var(--v-error-red-100);z-index:2}
+.bx:hover{background:var(--v-green-30)}
+.bx.rm:hover{background:var(--v-error-red-20)}
+.bx:focus-visible{outline:2px solid var(--v-teal-100);outline-offset:2px;mix-blend-mode:normal;background:transparent}
+/* The open quote: one outline around it in its colour, edged in dark teal so it holds on white paper (9:1), and
+   its ID on the outline's corner. Nothing is filled, so outlines never cover the print or each other. */
+.bxcur{position:absolute;border:2px solid var(--v-green-100);border-radius:4px;box-shadow:0 0 0 1px var(--v-teal-100);pointer-events:none;z-index:3}
+.bxcur.used{border-color:var(--v-pink-100)}.bxcur.idle{border-color:var(--v-gray-50)}
+/* withheld from the run (a snippet that reports a result, or today a removed sentence): the reader's removed-sentence red (error-red-100), dashed,
+   under it and around it when open; no fill */
+.bxcur.wh,.bxcur.rm{border-style:dashed;border-color:var(--v-error-red-100);box-shadow:none}
+.pdf-only .bx.wh,.pdf-only .bx.rm,.pdf-only .bx.cur.wh{background:transparent;box-shadow:none;border-bottom:1.5px dashed var(--v-error-red-100)}
+.pdf-only .bx.wh:hover,.pdf-only .bx.rm:hover{background:var(--v-error-red-20)}
+.pdf-only .bx.blk.wh,.pdf-only .bx.blk.rm{border-bottom:0;border-left:4px dashed var(--v-error-red-100)}
+.pdf-only .bx.blk.cur.wh{border-left-color:transparent}
+.pdf-only .ut mark.wh,.pdf-only .ut mark.cur.wh{background:none;border-bottom:1.5px dashed var(--v-error-red-60)}
+.pdf-only .ut mark.cur.wh{border-bottom-width:3px}
+.pdf-only .ut mark:has(.dcv-tbl){display:block;padding:4px 0}
+.pdf-only .ut .dcv-tbl table{font-size:14px}
+.bxtag{position:absolute;padding:0 6px;border-radius:4px 4px 0 0;background:var(--v-teal-100);color:var(--v-cream-100);
+  font:700 13px/18px Manrope,Arial,sans-serif;pointer-events:none;z-index:3;white-space:nowrap}
+.bx.blk{background:transparent!important;box-shadow:none;border-left:4px solid var(--v-green-60);mix-blend-mode:normal}
+.bx.blk.cur,.pdf-only .bx.blk.cur.used,.pdf-only .bx.blk.cur.idle{border-left-color:transparent;box-shadow:none}
+.bx.blk.rm{border-left-color:var(--v-error-red-100)}
+.pdf-only .bx.blk.used{border-left-color:var(--v-pink-100)}
+.ut{font-size:.9em;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+mark{color:inherit;border-radius:2px;background:none;cursor:pointer}
+mark.cur{background:var(--t3-soft);border-bottom:2px solid var(--t3)}
+mark.oth{border-bottom:2px solid var(--t3-soft)}
+mark:focus-visible,.rmtext:focus-visible{outline:2px solid var(--t3);outline-offset:2px}
+.rmtext{color:var(--rm);text-decoration:line-through dotted;text-decoration-thickness:1px;cursor:pointer}
+
+@media(max-width:900px){
+  html:not(.embed) .view.with-viewer{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+  html:not(.embed) .viewer{border-left:none;border-top:1px solid var(--rule)}
+}
+
+/* Docked beside an AutoDS run (?embed=1): no theme switch (the close button of the dock sits there), tighter */
+.embed #theme{display:none}
+.embed .top{padding:6px 44px 6px 14px}
+.embed .top h1{font-size:15px}
+.embed .docin{padding:4px 14px 40vh}
+/* Docked: the document and the PDF side by side, each the full height of the panel */
+.embed .view.with-viewer{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);grid-template-rows:minmax(0,1fr)}
+.embed .viewer{border-top:none;border-left:1px solid var(--rule)}
+.exps,.pexps{font-size:.8em;color:var(--muted);white-space:nowrap}
+.explink{all:unset;cursor:pointer;color:var(--t3);font-weight:700;text-decoration:underline;text-underline-offset:2px;padding:0 1px}
+.explink:hover{color:var(--ink)}
+
+/* Expand: the page takes the whole view (the document is one click away: Restore) */
+.pdf-max .view.with-viewer{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}
+.pdf-max .view.with-viewer .doc{display:none}
+.pdf-max .viewer{border:none!important}
+
+/* view=pdf (docked beside an AutoDS run): only the PDF, in the viewer's own dark teal */
+.pdf-only body{background:radial-gradient(141.38% 60.74% at 50% 113.89%,#245555 0%,rgba(36,85,85,.2) 50%,rgba(36,85,85,0) 100%) #032629;font-size:14px}
+.pdf-only *{scrollbar-width:thin;scrollbar-color:rgba(250,242,233,.2) rgba(250,242,233,.04)}
+.pdf-only .top,.pdf-only .doc{display:none}
+.pdf-only .view.with-viewer,.pdf-only .view{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}
+.pdf-only .viewer{border:none!important;background:transparent}
+.pdf-only .vbar{border-bottom:1px solid rgba(250,242,233,.1);padding:12px 24px;font:14px/1.5 Manrope,Arial,sans-serif;color:#faf2e9}
+.pdf-only .vbar [data-close],.pdf-only .vbar [data-max]{display:none}
+.pdf-only .vb.on{background:#105257;color:#faf2e9}
+/* The page as text beside a run: readable, its quotes highlighted (the current one strongest), removed sentences marked */
+.pdf-only .ut{font:16px/26px Manrope,Arial,sans-serif;color:var(--v-cream-100);background:rgba(22,54,56,.976);border-radius:12px;padding:24px;max-width:none}
+.pdf-only .tall{max-width:860px;margin:0 auto;padding-top:48px}
+/* OlmoTrace's marks: a tint and an underline in the secondary green, stronger for the open quote (its high-relevance
+   span; cream text on it is 9:1), faint for the others; removed sentences struck through in red */
+.pdf-only .ut mark{padding:1px 0;border-radius:2px;color:inherit}
+.pdf-only .ut mark.oth{background:none;border-bottom:1.5px solid rgba(15,203,140,.55)}
+.pdf-only .ut mark.oth.idle{border-bottom-color:rgba(250,242,233,.35)}
+.pdf-only .ut mark.oth.used{background:none;border-bottom:2px solid var(--v-pink-100)}
+/* the open one: its underline at full strength, never a fill */
+.pdf-only .ut mark.cur{background:none;border-bottom:3px solid var(--v-green-100)}
+.pdf-only .ut mark.cur.used{border-bottom-color:var(--v-pink-100)}.pdf-only .ut mark.cur.idle{border-bottom-color:var(--v-cream-100)}
+.pdf-only .ut .rmtext{color:var(--v-error-red-60);text-decoration:line-through;text-decoration-color:var(--v-error-red-60)}
+
+.pdf-only .ut mark:focus-visible,.pdf-only .ut .rmtext:focus-visible{outline:2px solid var(--v-cream-100);outline-offset:2px}
+.pdf-only .vb{border:0;border-radius:4px;color:#faf2e9;font:400 14px/1 Manrope,Arial,sans-serif;background:none;transition:background-color .15s cubic-bezier(.4,0,.2,1)}
+.pdf-only button:focus-visible,.pdf-only a:focus-visible,.pdf-only .bx:focus-visible{outline-color:var(--v-green-100)}
+.pdf-only .vb:hover:not(:disabled){background:rgba(250,242,233,.08)}
+.pdf-only .vlab b{font:700 16px/24px Manrope,Arial,sans-serif;color:#9fead1}
+.pdf-only .vbody{background:transparent;padding:16px}
+.pdf-only .pscroll{gap:16px}
+.pdf-only .pstage{box-shadow:0 8px 28px rgba(0,0,0,.45);border-radius:2px}
+.pdf-only .pdf-wait{color:rgba(250,242,233,.7);text-align:center;margin-top:30vh;font:14px Manrope,Arial,sans-serif}
+/* The card on a box (cardview.js draws it, as on the run page): the popover is only its frame */
+.pdf-only .pop{background:none;border:0;box-shadow:none;padding:0;border-radius:12px;max-width:none}
+
+/* The viewer's floating controls: over the page, drawn like the run viewer's floating graph controls */
+.viewer{position:relative}
+.vfloat{position:absolute;left:0;right:0;top:var(--vbar-h,46px);bottom:0;pointer-events:none;z-index:5}
+.vtop{position:absolute;top:10px;right:14px;display:flex;gap:8px}
+.vfl{pointer-events:auto;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:var(--panel);
+  border:1px solid var(--rule);box-shadow:0 4px 16px #03262933;font-size:13px}
+.vpage{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:3px 10px}
+.vfl .vb{border:0;border-radius:6px;padding:4px 10px;min-height:28px}
+.vfl .pgl{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* as the viewer's own floating boxes (its legend and zoom): rgb(22,54,56), radius 8, no border */
+.pdf-only .vfl{background:rgb(22,54,56);border:0;box-shadow:0 4px 16px rgba(0,0,0,.35);padding:4px}
+.pdf-only .vfl .vb{border-radius:4px;min-height:32px;padding:0 12px}
+.pdf-only .vpage{padding:6px 12px}
+.pdf-only .vfl .vb{font-size:14px}
+.pdf-only .vfl .pgl{color:#faf2e9;font:13px Manrope,Arial,sans-serif}
+.pdf-only .vfl .vb:focus-visible{outline:2px solid var(--v-green-100);outline-offset:1px}
+.tall{display:flex;flex-direction:column;gap:18px;padding-bottom:40vh}
+.tpno{font-size:12px;color:var(--muted);margin:0 0 6px;font-variant-numeric:tabular-nums}
+.pdf-only .tpno{color:rgba(250,242,233,.7);font:13px Manrope,Arial,sans-serif}
+.vkey{display:inline-flex;align-items:center;gap:6px;margin-left:12px;color:rgba(250,242,233,.7);font:12px Manrope,Arial,sans-serif;white-space:nowrap}
+.vkey i{display:inline-block;width:14px;height:10px;border-radius:2px}
+.vkey .k-used{box-shadow:inset 0 -2.5px 0 var(--v-pink-100)}
+.vkey .k-oth{margin-left:8px;box-shadow:inset 0 -2px 0 var(--v-green-60)}
+/* last, so nothing above undoes them: a block marked by its bar has no line as well; what is withheld is dashed in the text view too */
+.pdf-only .bx.blk.oth,.pdf-only .bx.blk.cur{box-shadow:none}
+.pdf-only .ut mark.oth.wh,.pdf-only .ut mark.cur.wh{background:none;border-bottom:1.5px dashed var(--v-error-red-60)}
+.pdf-only .ut mark.cur.wh{border-bottom-width:3px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

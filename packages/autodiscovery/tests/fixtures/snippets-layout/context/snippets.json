@@ -1,0 +1,41 @@
+{
+ "data": [
+  {
+   "snippet": {
+    "text": "Villages were visited every ten weeks. [removed: result statement] A thick blood film was read for 200 fields.",
+    "snippetKind": "body"
+   },
+   "id": "E1",
+   "topic": "sampling_design",
+   "page": 1
+  },
+  {
+   "snippet": {
+    "text": "Eight clusters of villages were followed. [removed: result statement] Clusters were at least 5 km apart.",
+    "snippetKind": "body"
+   },
+   "id": "E2",
+   "topic": "sampling_design",
+   "page": 1
+  },
+  {
+   "snippet": {
+    "text": "Ages were estimated and may be wrong by several years.",
+    "snippetKind": "body"
+   },
+   "id": "E4",
+   "topic": "sampling_design",
+   "page": 2
+  },
+  {
+   "snippet": {
+    "text": "| Code | Meaning |\n|---|---|\n| 1 | resident |\n| 2 | visitor |",
+    "snippetKind": "body"
+   },
+   "id": "E5",
+   "topic": "codebook",
+   "page": 1
+  }
+ ],
+ "retrievalVersion": "s2p2 OCR blocks chosen by a model; sentences that state results removed"
+}

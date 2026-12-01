@@ -103,16 +103,46 @@ flowchart TD
     E --> A{Analyst:<br/>did it work?}
     A -- "no (up to 6 retries)" --> P
     A -- yes --> V{Reviewer:<br/>was the plan<br/>followed?}
-    V -- "no (once)" --> X[Reviser rewrites plan] --> P
+    V -- "blocking, while the count<br/>and the spend allow" --> X[Reviser rewrites plan] --> P
     V -- yes --> G[Generator proposes the<br/>next k experiments]
     G --> D[Done]
 ```
 
 - Code that fails is sent back to the programmer up to **6** times.
-- A plan the reviewer rejects is revised **once**. The node's hypothesis is
-  then updated to the revised version.
+- The reviewer sorts each problem it finds. One that a revision can fix and that makes a result
+  unreliable is **blocking**. What the data cannot establish, however the analysis is revised (a
+  variable not measured, too few cases, a design that cannot separate two explanations), is a
+  **limitation**: the experiment concludes with it stated, or as inconclusive, and is not sent back
+  for it.
+- An experiment with a blocking problem is revised, re-run and re-reviewed until the reviewer finds
+  nothing blocking, or it has been revised `--max_revisions` times (default 3), or it has spent
+  `--experiment_max_usd` (default $4.50, about a first attempt and three revisions in recent runs),
+  its agents and any external harness together: whichever comes first. An experiment whose models
+  report no price is bounded by the count alone (a warning says so); an unknown price never means
+  no revisions. Either cap at 0 disables revision. The node's hypothesis is then updated to the
+  revised version.
 - The node counts as **successful** only if the reviewer approves it. Only
   successful nodes are scored for surprisal (see [Surprisal](surprisal.md)).
+
+## Prompt caching and what a run costs
+
+Every experiment below the first is given the same first message: the dataset-loading experiment's
+context, which holds the dataset metadata and its description (with a dataset built from documents,
+every passage of them; about 42,000 tokens for the Garki report). Each agent's request is its own system
+prompt, then that message, then what varies (the contexts on the path to the experiment, then its
+query), so the provider's prompt cache reuses the system prompt and the context from one experiment to
+the next. OpenAI models cache such a prefix by themselves; for Anthropic models each request marks the
+system prompt and its last message for caching. The cache is per agent: the system prompts differ, so
+each agent writes the context to the cache once and reads it after.
+
+`llm_usage_summary.json` gives, in total and by model, agent, node and component: `calls`,
+`prompt_tokens` (all of them), `cached_prompt_tokens` (read from the cache), `cache_write_tokens`,
+`completion_tokens`, `reasoning_tokens`, and `usd`: fresh prompt tokens at the model's input rate,
+cached ones at its cache-read rate, written ones at its cache-write rate (the input rate where none is
+listed) and completion tokens at its output rate, from litellm's price table. Its `pricing` block names
+that source and litellm's version, the rates used per model, and any model the table has no price for
+(counted at $0). A dataset built from documents keeps the same figures for its own calls in
+`.context/build.json` under `cost.by_model`.
 
 ## The first node: loading the data
 

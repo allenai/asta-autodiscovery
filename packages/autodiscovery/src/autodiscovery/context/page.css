@@ -1,0 +1,141 @@
+/* The page, in the computed styles of AutoDiscovery's report viewer (read from its built page in a browser):
+   its ground and gradient, panel, divider, chip, bordered button, scrollbars and motion; Manrope 400 and 700.
+   Four text sizes (13, 14, 16, 20px) and four radii (4 buttons, 8 boxes, 12 cards, 16 chips), as the viewer's. */
+:root {
+  --page: #032629; --panel: rgba(22, 54, 56, .976); --line: rgba(250, 242, 233, .1); --edge: rgba(250, 242, 233, .2);
+  --hover: rgba(250, 242, 233, .04); --chosen: rgb(13, 37, 41); --chip: #105257;
+  --text: #faf2e9; --muted: rgba(250, 242, 233, .7);
+  --green: #0fcb8c; --head: #9fead1; --pink: #f0529c;
+  --ease: .15s cubic-bezier(.4, 0, .2, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--edge) var(--hover); }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: radial-gradient(141.38% 60.74% at 50% 113.89%, #245555 0%, rgba(36, 85, 85, .2) 50%, rgba(36, 85, 85, 0) 100%) var(--page);
+  color: var(--text); font: 400 14px/1.5 Manrope, Arial, sans-serif; display: grid; grid-template: auto minmax(0, 1fr) / var(--tree-w, 280px) minmax(0, 1fr); overflow: hidden; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; z-index: 30; background: var(--chip); color: var(--text); padding: 8px 12px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+/* The bar is the top of the sidebar, as in AutoDiscovery's app: its logo alone, 160px wide in 16px of padding. On a
+   narrow screen it is a slim bar across the page, with the button that opens the files. */
+.top { grid-area: 1 / 1; display: flex; align-items: center; gap: 12px; padding: 16px 16px 8px; background: var(--panel); border-right: 1px solid var(--line); min-width: 0; }
+#logo { display: block; border-radius: 4px; }
+#logo svg { display: block; width: 160px; height: auto; }
+.btn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; flex: none; background: transparent; color: var(--text); border: 1px solid var(--edge);
+  border-radius: 4px; font: 400 14px/1 Manrope, Arial, sans-serif; text-decoration: none; cursor: pointer; transition: background-color var(--ease); }
+.btn:hover { background: var(--hover); }
+
+.shell { display: contents; }
+#explorer { grid-area: 2 / 1; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; padding: 8px 0; }
+#tree, #tree ul { list-style: none; margin: 0; padding: 0; }
+#tree li > .row { display: flex; align-items: center; gap: 4px; padding: 4px 12px; cursor: pointer; white-space: nowrap; border-left: 4px solid transparent; transition: background-color var(--ease); }
+#tree li > .row:hover { background: var(--hover); }
+#tree li[aria-selected="true"] > .row, #tree li.is-current > .row { background: var(--chosen); border-left-color: var(--green); }
+#tree li:focus { outline: none; }
+#tree li:focus-visible > .row { outline: 2px solid var(--green); outline-offset: -2px; }
+#tree .icon { width: 18px; height: 18px; flex: none; margin-left: auto; fill: var(--muted); }
+#tree li[aria-selected="true"] > .row .icon, #tree li.is-current > .row .icon { fill: var(--green); }
+#tree .name { overflow: hidden; text-overflow: ellipsis; }
+#tree .twisty { width: 12px; flex: none; color: var(--muted); }
+#tree li[aria-expanded="false"] > ul { display: none; }
+
+/* the tree's edge: drag it (or the arrow keys) to size the tree; a thin line on hover and focus, as the handle on the
+   experiment's panel */
+#tree-size { position: fixed; z-index: 6; top: 0; bottom: 0; left: calc(var(--tree-w, 280px) - 4px); width: 8px; cursor: col-resize; touch-action: none; }
+#tree-size::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 2px; background: var(--green); opacity: 0; transition: opacity var(--ease); }
+#tree-size:hover::after, #tree-size:focus-visible::after, #tree-size.drag::after { opacity: 1; }
+#tree-size:focus { outline: none; }
+#main { grid-area: 1 / 2 / 3 / 3; display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+#tabs { display: flex; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); min-height: 41px; }
+.tab { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; white-space: nowrap; transition: background-color var(--ease), color var(--ease); }
+.tab:hover { background: var(--hover); }
+.tab:focus-visible { outline-offset: -2px; }
+.tab[aria-selected="true"] { background: var(--page); color: var(--text); box-shadow: inset 0 2px 0 var(--green); }
+.tab.preview .name { font-style: italic; }
+.tab .x { width: 24px; height: 24px; border: 0; background: transparent; color: inherit; cursor: pointer; font: 400 16px/1 Manrope, Arial, sans-serif; padding: 0; border-radius: 4px; transition: background-color var(--ease); }
+.tab .x:hover { background: var(--edge); }
+#view { position: relative; min-width: 0; min-height: 0; }
+#editor, #pane { position: absolute; inset: 0; }
+#editor .monaco-editor { outline: 0; }   /* the caret and its line show where the keyboard is */
+#pane { overflow: auto; }
+#pane > .pad { padding: 24px; }
+#view > iframe.frame { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--page); }
+
+/* a citation, in the editor and on a table: pink if an experiment cites it, green if the context does, grey otherwise;
+   underlined, never filled */
+.cite-pink, .cite-green, .cite-grey { text-decoration: underline 1px; text-underline-offset: 3px; cursor: pointer; }
+.cite-pink { color: #f6a0c6 !important; text-decoration-color: var(--pink); }
+.cite-green { color: #6fe0ba !important; text-decoration-color: rgba(15, 203, 140, .7); }
+.cite-grey { color: rgba(250, 242, 233, .75) !important; text-decoration-color: rgba(250, 242, 233, .35); }
+.cite-path { font-size: 0 !important; letter-spacing: 0 !important; }   /* "snippets/x.json#" before an ID: kept in the text, not shown */
+.cite-missing { color: var(--muted) !important; text-decoration: line-through; }
+/* what a link was followed to: one flash in the viewer's pink (pink-100, #f0529c), settling to a pink tint that stays;
+   with reduced motion, the tint alone */
+.reveal { background: rgba(240, 82, 156, .25); border-radius: 4px; animation: followed .9s ease-out 1; }
+@keyframes followed { from { background: rgba(240, 82, 156, .9); box-shadow: 0 0 0 3px rgba(240, 82, 156, .9); } }
+
+/* the other kinds of file */
+#pane h2 { font: 700 16px/24px Manrope, Arial, sans-serif; margin: 0; color: var(--head); }
+#pane .sub { color: var(--muted); margin: 0 0 8px; }
+#pane .sub + table { margin-top: 8px; }
+#pane button.link { display: inline; background: none; border: 0; padding: 0; font: inherit; text-align: left; border-radius: 4px; }
+table.preview { border-collapse: separate; border-spacing: 0; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+table.preview th, table.preview td { border-bottom: 1px solid var(--line); padding: 4px 12px; text-align: left; white-space: nowrap; }
+table.preview th { position: sticky; top: 0; background: var(--page); color: var(--head); font-weight: 700; }
+#md-view { position: absolute; top: 10px; right: 24px; z-index: 3; }   /* (where the reader's switch floats) */
+/* a Markdown file, rendered: the viewer's prose (16px/24px) in a column, its heads in the viewer's green */
+.md { max-width: 860px; font-size: 16px; line-height: 26px; overflow-wrap: anywhere; }
+#pane .md h2 { font: 700 20px/24px "PP Telegraf", Manrope, sans-serif; color: var(--green); margin: 0 0 16px; }
+#pane .md h3, #pane .md h4 { font: 700 16px/24px Manrope, Arial, sans-serif; color: var(--head); margin: 24px 0 4px; }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md .dcv-tbl { margin: 0 0 16px; }
+.md ul, .md ol { padding-left: 24px; }
+.md blockquote { padding: 8px 16px; border-left: 4px solid var(--line); color: var(--muted); }
+.md code, .md pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--hover); border-radius: 4px; padding: 0 4px; }
+.md pre { padding: 12px 16px; overflow-x: auto; border-radius: 8px; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+.md a { color: var(--green); }
+/* the snippets by topic: a section to each, its head as the viewer's; a quote in the card's own box */
+.topics details { margin: 0 0 16px; }
+.topics summary { cursor: pointer; padding: 8px 0; border-bottom: 1px solid var(--line); border-radius: 4px; }
+.topics .topic { font: 700 16px/24px Manrope, Arial, sans-serif; color: var(--head); }
+.topics .count { color: var(--muted); font-size: 13px; }
+.topics .snippet { margin: 12px 0; color: var(--muted); font-size: 14px; line-height: 21px; }
+.topics .quote { display: block; margin-top: 4px; padding: 10px 12px; background: var(--chosen); border-radius: 8px; color: var(--text); overflow-wrap: anywhere; }
+.topics .quote.is-quote::before { content: "\201C"; } .topics .quote.is-quote::after { content: "\201D"; }
+/* the description's list of every passage (All snippets): a bar at the top jumps to the summary and to each topic;
+   a topic's section closes; a long list is laid out only where it is in view */
+.jump { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: 860px; margin: -24px -24px 16px; padding: 12px 24px; padding-right: 220px;
+  background: var(--page); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.jump a, #pane .jump a { display: inline-flex; align-items: center; min-height: 24px; color: var(--text); text-decoration: none; border-radius: 4px; }
+.jump a:hover, #pane .jump a:hover { color: var(--green); }
+.jump .sep, .muted { color: var(--muted); }
+#ctx-summary:focus, #ctx-all:focus { outline: none; }
+[id^="ctx-"] { scroll-margin-top: 104px; }
+.topics.all { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+#pane .md .all-head { display: flex; align-items: baseline; gap: 16px; }
+#pane .md .all-head .back { font: 400 13px/1.5 Manrope, Arial, sans-serif; color: var(--muted); }
+.topics.all details { content-visibility: auto; contain-intrinsic-size: auto 600px; }
+table.runs td:last-child { white-space: nowrap; }
+.figure { display: block; max-width: 100%; background: #fff; border-radius: 8px; }
+.wb-pop { position: fixed; z-index: 20; }
+
+@media (max-width: 760px) {
+  body { grid-template: 56px minmax(0, 1fr) / minmax(0, 1fr); }
+  .top { padding: 0 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  #logo svg { width: auto; height: 32px; }
+  #main { grid-area: 2 / 1; }
+  #explorer { position: fixed; z-index: 5; top: 56px; bottom: 0; left: 0; width: 85vw; max-width: 340px; background: rgb(22, 54, 56); }
+  #explorer.closed { display: none; }
+  #scrim { position: fixed; z-index: 4; inset: 56px 0 0; background: rgba(3, 38, 41, .7); }
+  #tree li > .row { padding: 11px 12px; }
+  .tab { padding: 10px 8px 10px 16px; }
+  #pane > .pad { padding: 16px; }
+  .jump { position: static; margin: -16px -16px 16px; padding: 56px 16px 12px; }   /* (on a phone it scrolls away with the text) */
+}
+@media (min-width: 761px) { #files-toggle, #scrim { display: none; } }
+@media (max-width: 760px) { #tree-size { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .reveal { animation: none; } }
+#pane a { color: var(--text); text-decoration: underline 1px rgba(15, 203, 140, .7); text-underline-offset: 3px; border-radius: 4px; }
+#pane a:hover { color: var(--green); }

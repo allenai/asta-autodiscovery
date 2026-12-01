@@ -8,10 +8,10 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Allen Institute for Artificial Intelligence" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "asta-sandbox[modal-ephemeral]",
-    "asta-autodiscovery-modal",
+    "asta-autodiscovery-modal==2.0.0",
     "google-adk>=2.2.0,<3",
     "litellm>=1.106.0,<2"
 ]

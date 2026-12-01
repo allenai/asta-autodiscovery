@@ -11,7 +11,13 @@ pip install asta-autodiscovery
 ```
 
 This pulls in `asta-autodiscovery-modal` (sandboxed code execution) and
-`asta-code-execution` as transitive dependencies. Requires Python 3.13+.
+`asta-code-execution` as transitive dependencies. Requires Python 3.12 or newer, on
+macOS, Linux or Windows. Nothing else is needed: the default `process` backend
+builds its sandbox with Python's own `venv` and pip, and uses
+[uv](https://docs.astral.sh/uv/) instead only to make that faster when it is installed.
+
+If the `auto-discovery` command is not on PATH, or a managed machine blocks the
+launcher, run the same CLI as a module: `python -m autodiscovery.easy`.
 
 ## Selecting models
 

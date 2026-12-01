@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data card</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="card.css">
+</head>
+<body>
+<!-- Export mode: card.html?v=<version12>#<ID>; card-page.js loads ../../cards/<version12>/bundle.js (else card.js)
+     and, when the viewer opens, that version's <document>.pdf.js. Self-contained mode: the card data, the PDF data, pdf.js,
+     card.css and card-page.js are inlined into this page. Nothing else is fetched. -->
+<header class="top">
+  <h1 id="title">Data card</h1>
+  <nav class="secs" aria-label="Sections">
+    <a href="#sec-context" class="s1">Context</a>
+    <a href="#sec-description" class="s2">Description</a>
+    <a href="#sec-literature" class="s3">Literature</a>
+    <a href="#sec-findings" class="s4">Findings</a>
+  </nav>
+  <button id="theme" type="button" title="Switch between light and dark"><span id="themelab">Dark Mode</span></button>
+</header>
+
+<main class="view" id="view">
+  <article class="doc" id="doc" tabindex="-1"><div class="docin" id="docin"><p class="note">Loading the data card…</p></div></article>
+  <aside class="viewer" id="viewer" hidden aria-label="Source document">
+    <div class="vbar" id="vbar"></div>
+    <div class="vbody" id="vbody"></div>
+  </aside>
+</main>
+<div class="pop" id="pop" hidden></div>
+<noscript><p class="note">This page needs JavaScript to show the data card.</p></noscript>
+<script src="pdfjs/pdf.js"></script>
+<script src="pdfjs/pdf.worker.js"></script>
+<script src="bundle-adapter.js"></script>
+<script src="cardview.js"></script>
+<script src="card-page.js"></script>
+</body>
+</html>

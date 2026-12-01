@@ -45,6 +45,7 @@ nav:
   - Data Library: data-library.md
   - Autodiscovery:
       - Standalone CLI: autodiscovery/standalone.md
+      - A run's context from documents: autodiscovery/context.md
       - How It Works: autodiscovery/overview.md
       - Hypothesis Generation: autodiscovery/hypothesis_generation.md
       - Tree Search: autodiscovery/tree_search.md

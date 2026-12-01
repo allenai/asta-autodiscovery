@@ -89,7 +89,30 @@ export const PanelDragHandle = ({
         };
     }, []);
 
-    return <DragHandle $side={side} onMouseDown={onMouseDown} />;
+    // The keyboard sizes the panel too: the arrow keys, 16px at a time.
+    const onKeyDown = useCallback(
+        (e: React.KeyboardEvent) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const grow = (e.key === 'ArrowRight') === (side === 'right') ? 16 : -16;
+            onWidthPxChange(Math.max(minWidthPx ?? 0, (dragWidthPx ?? 0) + grow));
+        },
+        [side, dragWidthPx, minWidthPx, onWidthPxChange]
+    );
+
+    return (
+        <DragHandle
+            $side={side}
+            onMouseDown={onMouseDown}
+            onKeyDown={onKeyDown}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize panel"
+            aria-valuenow={dragWidthPx}
+            aria-valuemin={minWidthPx}
+            tabIndex={0}
+        />
+    );
 };
 
 const getWidthFromStorage = (key: string): number | null => {

@@ -1,0 +1,56 @@
+{
+ "data": [
+  {
+   "snippet": {
+    "text": "Parasite prevalence was 42% in the wet season.",
+    "snippetKind": "body"
+   },
+   "id": "R1",
+   "topic": "sampling_design",
+   "page": 1,
+   "from": "E1",
+   "marker": 0,
+   "blockOffset": {
+    "start": 39,
+    "end": 85
+   },
+   "why": "a prevalence",
+   "stage": "classifier pass 1"
+  },
+  {
+   "snippet": {
+    "text": "Density rose sharply after the rains.",
+    "snippetKind": "body"
+   },
+   "id": "R2",
+   "topic": "sampling_design",
+   "page": 1,
+   "from": "E2",
+   "marker": 0,
+   "blockOffset": {
+    "start": 42,
+    "end": 79
+   },
+   "why": "a prevalence",
+   "stage": "classifier pass 1"
+  },
+  {
+   "snippet": {
+    "text": "Infection rose sharply in the first wet season.",
+    "snippetKind": "body"
+   },
+   "id": "R3",
+   "topic": "sampling_design",
+   "page": 1,
+   "from": "E3",
+   "marker": null,
+   "blockOffset": {
+    "start": 0,
+    "end": 47
+   },
+   "why": "a prevalence",
+   "stage": "classifier pass 1"
+  }
+ ],
+ "retrievalVersion": "s2p2 OCR blocks chosen by a model; sentences that state results removed"
+}

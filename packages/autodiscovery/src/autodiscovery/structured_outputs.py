@@ -144,13 +144,19 @@ class ExperimentReviewer(BaseModel):
     """Review of an experiment's execution and results.
 
     Attributes:
+        blocking (list[str]): Problems that could change the experiment's conclusion. Any
+            blocking problem fails the review and sends the experiment for revision.
+        limitations (list[str]): Problems worth stating that do not change the conclusion.
         feedback (str | None): Required feedback when experiment fails, optional otherwise
-        success (bool): Whether the experiment was successful
+        success (bool): Whether the experiment was successful. Kept for older readers;
+            ``review_succeeded`` decides from ``blocking`` when it is present.
 
     Raises:
         ValueError: If success is False and no feedback is provided
     """
 
+    blocking: list[str]
+    limitations: list[str]
     feedback: str
     success: bool
 
@@ -159,6 +165,26 @@ class ExperimentReviewer(BaseModel):
         if not self.success and self.feedback is None:
             raise ValueError("feedback is required when success is False")
         return self
+
+
+def review_succeeded(review: dict, default: bool = False) -> bool:
+    """Whether a reviewer response passes: no blocking problems.
+
+    Responses without a ``blocking`` list (older reviewers, custom prompts) fall back to their
+    ``success`` flag.
+    """
+    if isinstance(review.get("blocking"), list):
+        return not [b for b in review["blocking"] if str(b).strip()]
+    return bool(review.get("success", default))
+
+
+def review_text(review: dict) -> str:
+    """The reviewer's feedback plus any limitations, as one text for downstream readers."""
+    text = review.get("feedback") or ""
+    limits = [str(x).strip() for x in review.get("limitations") or [] if str(x).strip()]
+    if limits:
+        text = (text + "\n\nLimitations:\n" + "\n".join(f"- {x}" for x in limits)).strip()
+    return text
 
 
 class ImageAnalysis(BaseModel):

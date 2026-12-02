@@ -3,8 +3,8 @@
 Served under the runs API's URL prefix, since it acts on a run's experiment.
 """
 
+import html
 import os
-from datetime import UTC, datetime, timedelta
 
 import requests
 from autodiscovery_jobs import JobConfig, JobManager
@@ -169,40 +169,50 @@ def create() -> Blueprint:
 
         # Upload manifest.json through the context service so it is tracked.
         # The service writes the object + metadata row and returns its gs:// path.
-        deletable_date = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
         try:
-            manifest_gcs_uri = context_client.upload_json_artifact(
+            stored_manifest = context_client.upload_json_artifact(
                 owner_id=user_uuid,
                 prefix=thread_id,
                 filename="manifest.json",
                 content=manifest.model_dump(),
                 artifact_type="manifest",
-                source="autodiscovery",
-                tags=[f"dataset_deletable_date:{deletable_date}"],
+                is_user_upload=True,
             )
         except Exception as e:
             current_app.logger.error("Failed to upload manifest to context service: %s", e)
             return jsonify({"error": "Failed to save context to storage"}), 500
 
-        # Copy dataset files — required for Asta to load the data.
+        # Copy dataset files and register them — required for Asta to load the data.
         try:
-            dataset_uris = workspace.copy_dataset_to_asta_workspace(
-                userid, runid, user_uuid, thread_id, config
+            dataset_artifacts = workspace.copy_dataset_to_asta_workspace(
+                userid, runid, user_uuid, config
             )
             current_app.logger.info(
-                "Copied %d dataset file(s) to Asta workspace", len(dataset_uris)
+                "Uploaded %d dataset file(s) to Asta workspace", len(dataset_artifacts)
             )
         except Exception as e:
-            current_app.logger.error("Dataset copy failed: %s", e)
+            current_app.logger.error("Dataset upload failed: %s", e)
             return jsonify({"error": "Failed to copy dataset to Asta workspace"}), 500
 
+        # Link the manifest and dataset artifacts to the thread so Asta lists them with it.
+        try:
+            thread_artifact_ids = [
+                stored_manifest.artifact_id,
+                *(a.artifact_id for a in dataset_artifacts),
+            ]
+            for thread_artifact_id in thread_artifact_ids:
+                context_client.add_artifact_to_thread(thread_artifact_id, thread_id)
+        except Exception as e:
+            current_app.logger.error("Failed to link artifacts to thread %s: %s", thread_id, e)
+            return jsonify({"error": "Failed to link context to Asta thread"}), 500
+
         dataset_attachments = "".join(
-            f'\n<astaattachment type="dataset" gcs_uri="{uri}">{uri.split("/")[-1]}</astaattachment>'
-            for uri in dataset_uris
+            f'\n<artifact id="{a.artifact_id}" type="dataset">{html.escape(a.name)}</artifact>'
+            for a in dataset_artifacts
         )
         formatted_query = (
             f"{req.query}\n\n"
-            f'<astaattachment type="analysis_context" gcs_uri="{manifest_gcs_uri}">Autodiscovery_context.json</astaattachment>'
+            f'<artifact id="{stored_manifest.artifact_id}" type="analysis_context">Autodiscovery_context.json</artifact>'
             f"{dataset_attachments}"
         )
 
@@ -216,7 +226,7 @@ def create() -> Blueprint:
 
         return jsonify(
             DigDeeperResponseModel(
-                asta_url=asta_url, manifest_gcs_uri=manifest_gcs_uri
+                asta_url=asta_url, manifest_gcs_uri=stored_manifest.path
             ).model_dump()
         ), 200
 

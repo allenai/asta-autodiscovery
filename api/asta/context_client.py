@@ -1,7 +1,9 @@
 """Client for the Asta context service (artifact storage + metadata).
 
-The context service uploads bytes to the Asta workspace bucket AND records a
-metadata row so the object is tracked rather than an untracked blob.
+The context service stores artifacts in the Asta workspace bucket and records a
+metadata row for each, so objects are tracked rather than untracked blobs. Small
+files go through the service; dataset files are copied into the bucket by
+:mod:`asta.workspace` and then registered here with :func:`store_artifact_metadata`.
 
 Auth is a static service API key sent as a bearer token (see the service's
 `check_bearer_token` middleware). This is NOT the user's Auth0 token.
@@ -10,6 +12,7 @@ Auth is a static service API key sent as a bearer token (see the service's
 import json
 import logging
 import os
+from typing import NamedTuple
 
 import requests
 
@@ -22,6 +25,20 @@ ASTA_CONTEXT_SERVICE_API_KEY = os.environ.get("ASTA_CONTEXT_SERVICE_API_KEY", ""
 
 # The service rejects direct uploads above this size (use a presigned URL instead).
 MAX_DIRECT_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+class StoredArtifact(NamedTuple):
+    """An artifact stored through the context service."""
+
+    artifact_id: str
+    path: str  # gs:// URI of the stored object
+
+
+class DatasetArtifact(NamedTuple):
+    """A dataset file uploaded to the Asta workspace through the context service."""
+
+    artifact_id: str
+    name: str
 
 
 def is_configured() -> bool:
@@ -53,9 +70,10 @@ def upload_json_artifact(
     content: dict,
     *,
     artifact_type: str | None = None,
-    source: str = "autodiscovery",
+    source: str | None = None,
     tags: list[str] | None = None,
-) -> str:
+    is_user_upload: bool = False,
+) -> StoredArtifact:
     """Upload a small JSON artifact and record its metadata in one call.
 
     Uses POST /owners/{owner_id}/artifacts (direct upload, ≤ 10 MB). The service
@@ -67,11 +85,13 @@ def upload_json_artifact(
         filename: File name including extension (e.g. "manifest.json").
         content: JSON-serializable dict to store as the file body.
         artifact_type: Optional type tag (e.g. "manifest").
-        source: Source tag recorded on the artifact.
+        source: Optional source tag recorded on the artifact
         tags: Optional free-form tags.
+        is_user_upload: Record the artifact as a user upload, which the service
+            gives a retention period.
 
     Returns:
-        The gs:// URI of the stored artifact (its `path`).
+        The stored artifact's id and gs:// URI.
 
     Raises:
         requests.HTTPError: If the upload call fails.
@@ -85,18 +105,22 @@ def upload_json_artifact(
             "byte direct-upload limit; a presigned-URL upload is required."
         )
 
+    request_body: dict = {
+        "filename": filename,
+        "name": filename,
+        "content_type": "application/json",
+        "file_size_bytes": size,
+        "file_content": body,
+        "prefix": prefix,
+        "artifact_type": artifact_type,
+        "tags": tags or [],
+        "is_user_upload": is_user_upload,
+    }
+    if source is not None:
+        request_body["source"] = source
     resp = requests.post(
         f"{_base()}/owners/{owner_id}/artifacts",
-        json={
-            "filename": filename,
-            "content_type": "application/json",
-            "file_size_bytes": size,
-            "file_content": body,
-            "prefix": prefix,
-            "artifact_type": artifact_type,
-            "source": source,
-            "tags": tags or [],
-        },
+        json=request_body,
         headers=_headers(),
         timeout=60,
     )
@@ -107,4 +131,59 @@ def upload_json_artifact(
             resp.text,
         )
     resp.raise_for_status()
-    return resp.json()["path"]
+    data = resp.json()
+    return StoredArtifact(artifact_id=data["artifact_id"], path=data["path"])
+
+
+def store_artifact_metadata(
+    owner_id: str,
+    artifact_id: str,
+    path: str,
+    *,
+    name: str | None = None,
+    artifact_type: str | None = None,
+    source: str | None = None,
+    tags: list[str] | None = None,
+    is_user_upload: bool = False,
+) -> None:
+    """Record the metadata row for a file already in the workspace bucket."""
+    body: dict = {
+        "path": path,
+        "name": name,
+        "artifact_type": artifact_type,
+        "tags": tags or [],
+        "is_user_upload": is_user_upload,
+    }
+    if source is not None:
+        body["source"] = source
+    resp = requests.put(
+        f"{_base()}/owners/{owner_id}/artifacts/{artifact_id}/metadata",
+        json=body,
+        headers=_headers(),
+        timeout=60,
+    )
+    if not resp.ok:
+        _log.error(
+            "context-service store metadata failed: status=%s body=%s",
+            resp.status_code,
+            resp.text,
+        )
+    resp.raise_for_status()
+
+
+def add_artifact_to_thread(artifact_id: str, thread_id: str) -> None:
+    """Map an artifact to an Asta thread so it is listed with the thread's artifacts."""
+    resp = requests.post(
+        f"{_base()}/artifacts/{artifact_id}/threads/{thread_id}",
+        headers=_headers(),
+        timeout=60,
+    )
+    if not resp.ok:
+        _log.error(
+            "context-service add-to-thread failed: artifact=%s thread=%s status=%s body=%s",
+            artifact_id,
+            thread_id,
+            resp.status_code,
+            resp.text,
+        )
+    resp.raise_for_status()

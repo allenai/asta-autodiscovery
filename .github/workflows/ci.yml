@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      # Pin the interpreter (requires-python is >=3.13); uv installs it on demand.
+      # Pin the interpreter (requires-python is >=3.12); uv installs it on demand.
       UV_PYTHON: "3.13"
 
     steps:
@@ -155,9 +155,8 @@ jobs:
 
   # The auto-discovery CLI runs on users' own machines, Windows among them, and
   # is installed with plain pip. This installs the engine with pip, takes uv off
-  # PATH, and runs the engine and code-execution tests with real venvs and real
-  # cells. test_cli_end_to_end.py runs the CLI itself, as a child process against
-  # a stub model, on the local and process backends.
+  # PATH, and runs the engine and code-execution unit tests with real venvs and
+  # real cells.
   unit-tests-windows:
     name: Unit tests (Windows, pip, Python ${{ matrix.python }})
     runs-on: windows-latest
@@ -165,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.13", "3.14"]
+        python: ["3.12", "3.13", "3.14"]
 
     defaults:
       run:
@@ -191,6 +190,101 @@ jobs:
           $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join ';'
           if (Get-Command uv -ErrorAction SilentlyContinue) { throw 'uv is still on PATH' }
           python -m pytest -m "not modal and not adc" packages/code_execution packages/autodiscovery
+
+  # Integration: the CLI itself, started as a child process the way a user
+  # starts it, on every supported OS and Python, with uv on PATH and without.
+  # The model is a stub HTTP server; the code cells, sandboxes and links are real.
+  cli-integration:
+    name: CLI integration (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.uv }})
+    runs-on: ${{ matrix.os }}-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu, windows]
+        python: ["3.12", "3.13", "3.14"]
+        uv: [with uv, without uv]
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install uv
+        if: ${{ matrix.uv == 'with uv' }}
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install with pip
+        run: python -m pip install --disable-pip-version-check pytest -e packages/code_execution -e packages/autodiscovery_modal -e packages/autodiscovery
+
+      - name: Run the CLI against a stub model
+        run: |
+          if ('${{ matrix.uv }}' -eq 'without uv') {
+            $sep = [IO.Path]::PathSeparator
+            $env:PATH = ($env:PATH -split $sep | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv')) -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join $sep
+            if (Get-Command uv -ErrorAction SilentlyContinue) { throw 'uv is still on PATH' }
+          } elseif (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw 'uv is not on PATH' }
+          python -m pytest integration_tests/test_cli_stub_model.py
+
+  # Integration: one experiment through the CLI against each real model. Nothing
+  # is mocked. It needs the repository secrets OPENAI_API_KEY, VERTEXAI_PROJECT
+  # and VERTEX_CREDENTIALS_JSON (a service-account key); a pull request from a
+  # fork or from Dependabot does not get them, so the job is skipped there. If a
+  # secret is missing otherwise, the job fails rather than pass untested.
+  cli-real-model:
+    name: CLI integration, real model (${{ matrix.os }}, ${{ matrix.model }})
+    if: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ matrix.os }}-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu, windows]
+        model: [vertex_ai/gemini-3.8-flash, openai/gpt-6-luna]
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install with pip
+        run: python -m pip install --disable-pip-version-check pytest -e packages/code_execution -e packages/autodiscovery_modal -e packages/autodiscovery
+
+      - name: Write the Vertex credentials
+        if: ${{ startsWith(matrix.model, 'vertex_ai/') }}
+        env:
+          VERTEX_CREDENTIALS_JSON: ${{ secrets.VERTEX_CREDENTIALS_JSON }}
+        run: |
+          if (-not $env:VERTEX_CREDENTIALS_JSON) { throw 'The VERTEX_CREDENTIALS_JSON secret is not set' }
+          $key = Join-Path $env:RUNNER_TEMP 'vertex-key.json'
+          Set-Content -Path $key -Value $env:VERTEX_CREDENTIALS_JSON -Encoding utf8NoBOM
+          "GOOGLE_APPLICATION_CREDENTIALS=$key" >> $env:GITHUB_ENV
+
+      - name: Run one experiment against ${{ matrix.model }}
+        env:
+          AUTODISCOVERY_LIVE_MODEL: ${{ matrix.model }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VERTEXAI_PROJECT: ${{ secrets.VERTEXAI_PROJECT }}
+          VERTEXAI_LOCATION: global
+        run: |
+          if ('${{ matrix.model }}'.StartsWith('openai/') -and -not $env:OPENAI_API_KEY) { throw 'The OPENAI_API_KEY secret is not set' }
+          python -m pytest integration_tests/test_cli_real_model.py
 
   # Notify the private repo once, but only after the builds and unit tests
   # succeed on a push to main. `needs` guarantees this runs only on their success.

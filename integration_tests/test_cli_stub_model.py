@@ -127,7 +127,11 @@ if "symlink" in _refuse:
             _drop_symlink_privilege()
         except Exception as e:
             print(f"could not drop the symlink privilege: {e!r}", file=sys.stderr)
-    if _symlink_allowed():
+    if "venv" in sys.orig_argv[1:4]:
+        # Off Windows a venv is made of symlinks to its interpreter; one built from
+        # copies does not always start. Windows builds a venv from copies anyway.
+        pass
+    elif _symlink_allowed():
         os.symlink = _refused
         print("symlinks refused: by a replaced os.symlink", file=sys.stderr)
     else:

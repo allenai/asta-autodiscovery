@@ -58,6 +58,10 @@ its cells in a directory of its own. The datasets were linked only into the
 directory the first cell ran in, so on every platform the cells of later batches
 found no data and failed. They are now linked into each thread's directory.
 
+### Changed: Python 3.12 is supported
+
+`requires-python` is `>=3.12` for the published packages, where it was `>=3.13`.
+
 ### Fixed: installing on Python 3.14
 
 `matplotlib` is required as `>=3.10`, where it was pinned to 3.10.0. That

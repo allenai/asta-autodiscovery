@@ -164,6 +164,8 @@ jobs:
   # supported Python, takes uv off PATH, and runs the engine and code-execution
   # tests with real venvs and real cells: dataset links, the process backend's
   # venv layout and install-package script, and the chdir every cell starts with.
+  # test_cli_end_to_end.py runs the CLI itself, as a child process against a stub
+  # model, on the local and process backends.
   unit-tests-windows:
     name: Unit tests (Windows, pip, Python ${{ matrix.python }})
     runs-on: windows-latest

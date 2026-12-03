@@ -27,6 +27,8 @@ On 2.0.0 every experiment failed on Windows. Each cause is fixed:
   with the platform's separator.
 - Result files are written as UTF-8, and CSV headers are read as UTF-8. Printing
   a character the console cannot encode no longer ends the run.
+- With `--backend modal`, a `--datalib_dir` maps to its store key with forward
+  slashes. On Windows the key was built with backslashes.
 
 If the `auto-discovery` launcher is blocked on a managed machine, run the same
 CLI as `python -m autodiscovery.easy`.

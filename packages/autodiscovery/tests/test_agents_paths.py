@@ -72,7 +72,7 @@ def test_transform_and_working_dir_compose_to_absolute() -> None:
     working_dir = code_transform_working_dir("process", "work", None)
     transform = SimpleCodeBlockTransform(working_dir=working_dir)
     content = transform.apply_transform([{"content": json.dumps({"code": "pass"})}])[-1]["content"]
-    assert f"os.chdir('{os.path.abspath('work')}')" in content
+    assert f"os.chdir({os.path.abspath('work')!r})" in content
 
 
 def test_chdir_takes_a_windows_path_as_a_literal() -> None:

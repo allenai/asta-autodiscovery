@@ -98,3 +98,20 @@ def test_an_unexpected_error_is_raised_not_hidden_by_a_copy(
     with pytest.raises(OSError, match="Input/output error"):
         link_dataset(str(dataset), str(dst))
     assert not dst.exists()
+
+
+def test_copies_when_windows_gives_an_error_with_no_errno_of_its_own(
+    tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filesystem without hard links fails with ERROR_INVALID_FUNCTION, which is EINVAL."""
+
+    def unsupported(*args, **kwargs):
+        error = OSError(errno.EINVAL, "Incorrect function")
+        error.winerror = 1
+        raise error
+
+    monkeypatch.setattr(os, "symlink", _refuse)
+    monkeypatch.setattr(os, "link", unsupported)
+    dst = tmp_path / "d.csv"
+    link_dataset(str(dataset), str(dst))
+    assert dst.read_text() == dataset.read_text()

@@ -181,16 +181,12 @@ def resolve_local_dataset_source(dataset_fpath: str) -> str:
 
 
 # A link of this type is not available here (no privilege, not supported by the
-# filesystem, another volume), as opposed to a real failure, which should propagate.
-_NO_SYMLINK_ERRNOS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP}
-_NO_HARDLINK_ERRNOS = {
-    errno.EXDEV,
-    errno.EPERM,
-    errno.EACCES,
-    errno.ENOTSUP,
-    errno.EOPNOTSUPP,
-    errno.EMLINK,
-}
+# filesystem, another volume), as opposed to a real failure, which should
+# propagate. EINVAL is what Python reports for a Windows error that has no errno
+# of its own, which covers a filesystem without links (exFAT, a network share)
+# and a cloud-only file; a copy is the right answer to those too.
+_NO_SYMLINK_ERRNOS = {errno.EPERM, errno.EACCES, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+_NO_HARDLINK_ERRNOS = {*_NO_SYMLINK_ERRNOS, errno.EXDEV, errno.EMLINK}
 _ERROR_PRIVILEGE_NOT_HELD = 1314  # Windows, without Developer Mode or admin rights
 
 

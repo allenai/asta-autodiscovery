@@ -19,7 +19,8 @@ make test-integration
 Set `AUTODISCOVERY_LIVE_MODEL` and that provider's credentials, in the shell or in
 a `.env` file at the repository root, which `make test-integration` reads. The test runs one
 experiment on the `process` backend and one on `local`, about five minutes and a
-few cents in total on the models below.
+few cents in total on the models below. Set `AUTODISCOVERY_LIVE_EXPERIMENTS=2` (or
+more) for longer runs, which also use the CLI's two worker threads.
 
 GPT-6 Luna:
 

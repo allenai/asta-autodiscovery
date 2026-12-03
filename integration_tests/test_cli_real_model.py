@@ -1,4 +1,4 @@
-"""One experiment through the CLI against a real model. Nothing here is a stub.
+"""Experiments through the CLI against a real model. Nothing here is a stub.
 
 Skipped unless AUTODISCOVERY_LIVE_MODEL names a model; see README.md in this directory.
 """
@@ -15,11 +15,13 @@ from pathlib import Path
 import pytest
 
 MODEL = os.environ.get("AUTODISCOVERY_LIVE_MODEL", "")
+# How many experiments each run does; more than one also uses the CLI's two worker threads.
+EXPERIMENTS = int(os.environ.get("AUTODISCOVERY_LIVE_EXPERIMENTS", "1"))
 
 
 @pytest.mark.skipif(not MODEL, reason="AUTODISCOVERY_LIVE_MODEL is not set")
 @pytest.mark.parametrize("backend", ["process", "local"])
-def test_one_experiment_with_a_real_model(tmp_path: Path, backend: str) -> None:
+def test_experiments_with_a_real_model(tmp_path: Path, backend: str) -> None:
     rng = random.Random(0)
     rows = ["fertilizer_dose,sunlight_hours,height_cm"]
     for _ in range(200):
@@ -35,7 +37,7 @@ def test_one_experiment_with_a_real_model(tmp_path: Path, backend: str) -> None:
         "autodiscovery.easy",
         *("--model", MODEL, "--belief_model", MODEL, "--vision_model", MODEL),
         *("--backend", backend),
-        *("--n_experiments", "1", "--n_threads", "1", "--batch_size", "1"),
+        *("--n_experiments", str(EXPERIMENTS)),
         *("--name", "Plants"),
         *("--description", "Plant height in a field trial, by fertilizer dose and sunlight."),
         *("--intent", "Explore what drives plant height."),
@@ -67,6 +69,6 @@ def test_one_experiment_with_a_real_model(tmp_path: Path, backend: str) -> None:
     assert "[CodeExecutor] Success: True" in log, log[-6000:]
     with open(out_dir / "mcts_nodes.csv", encoding="utf-8", newline="") as f:
         experiments = list(csv.DictReader(f))
-    assert len(experiments) == 1, log[-6000:]
-    assert experiments[0]["analysis"].strip()
+    assert len(experiments) == EXPERIMENTS, log[-6000:]
+    assert all(e["analysis"].strip() for e in experiments), log[-6000:]
     assert (out_dir / "report" / "index.html").exists()

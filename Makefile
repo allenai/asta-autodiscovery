@@ -29,7 +29,7 @@ test: ## Run the test suite
 	uv run --all-packages --with-requirements api/requirements.txt python -m pytest $(PYTEST_ARGS)
 
 test-integration: ## Run the CLI end to end: stub model, plus a real one if AUTODISCOVERY_LIVE_MODEL is set
-	uv run --all-packages python -m pytest integration_tests $(PYTEST_ARGS)
+	uv run --all-packages $(if $(wildcard .env),--env-file .env) python -m pytest integration_tests $(PYTEST_ARGS)
 
 # Code quality targets
 lint: ## Run Ruff lint + format checks (no changes)

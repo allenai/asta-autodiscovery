@@ -16,7 +16,8 @@ make test-integration
 
 ## Real model
 
-Set `AUTODISCOVERY_LIVE_MODEL` and that provider's credentials. The test runs one
+Set `AUTODISCOVERY_LIVE_MODEL` and that provider's credentials, in the shell or in
+a `.env` file at the repository root, which `make test-integration` reads. The test runs one
 experiment on the `process` backend and one on `local`, about five minutes and a
 few cents in total on the models below.
 

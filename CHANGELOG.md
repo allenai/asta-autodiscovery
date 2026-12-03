@@ -56,6 +56,12 @@ its cells in a directory of its own. The datasets were linked only into the
 directory the first cell ran in, so on every platform the cells of later batches
 found no data and failed. They are now linked into each thread's directory.
 
+### Fixed: installing on Python 3.14
+
+`matplotlib` is required as `>=3.10`, where it was pinned to 3.10.0. That
+release has no wheels for Python 3.14, so pip built it from source, and on
+Windows the result could not be imported.
+
 ### Changed: the CLI deletes its working directory
 
 The temporary directory holding the dataset links, or copies, is removed when

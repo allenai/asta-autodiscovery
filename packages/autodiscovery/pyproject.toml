@@ -10,7 +10,7 @@ dependencies = [
     "pip",
     "numpy>=2.0.0",
     "pandas>=2.2.0",
-    "matplotlib==3.10",
+    "matplotlib>=3.10",
     "IPython>=9.9.0",
     "ag2==0.10",
     # litellm's vertex_ai transport authenticates via google.auth (ADC).

@@ -282,7 +282,7 @@ requires-dist = [
     { name = "h5py" },
     { name = "ipython", specifier = ">=9.9.0" },
     { name = "litellm", specifier = ">=1.106.0,<2" },
-    { name = "matplotlib", specifier = "==3.10" },
+    { name = "matplotlib", specifier = ">=3.10" },
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "pandas", specifier = ">=2.2.0" },
     { name = "pip" },

@@ -41,6 +41,11 @@ ProcessIPythonBackend`, and the run carried on. uv is still used when it is
 installed, because it is faster, and it is found when the CLI was started by
 `uv run` or `uv tool run` even if it is not on `PATH`.
 
+`--backend process` and `--backend local` also run one trivial cell before the
+first model call, and the run stops with the error if it fails. On 2.0.0 a run
+on a machine that could not run code carried on, and each failure was recorded
+as an experiment until the budget was spent.
+
 A run now builds one sandbox. 2.0.0 built a new one, installing numpy, pandas,
 scipy and the rest, for every worker thread of every batch.
 

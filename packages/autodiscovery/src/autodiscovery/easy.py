@@ -277,8 +277,12 @@ def cli_main(argv: list[str] | None = None) -> None:
     # where the platform allows no link.
     start_dir = os.getcwd()
     work_dir = tempfile.mkdtemp(prefix="autodiscovery_work_")
+    from autodiscovery.agents import CodeExecutionUnavailableError
+
     try:
         _run_in_work_dir(args, dataset_paths, work_dir)
+    except CodeExecutionUnavailableError as e:
+        raise SystemExit(f"{parser.prog}: error: {e}") from e
     finally:
         # The engine leaves deleting work_dir to its caller. It holds links to
         # the data, or copies of it, and nothing in it outlives the run. The

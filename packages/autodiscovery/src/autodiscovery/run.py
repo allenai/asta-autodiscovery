@@ -10,7 +10,7 @@ from datetime import datetime
 from time import time
 
 from autodiscovery import datalib, llm
-from autodiscovery.agents import get_agents
+from autodiscovery.agents import check_code_execution, get_agents
 from autodiscovery.args import EMBEDDING_MODEL_ENV, MODEL_ENV, ArgParser
 from autodiscovery.beliefs import calculate_prior_and_posterior_beliefs
 from autodiscovery.dataset import (
@@ -462,6 +462,9 @@ def run_mcts(
                 if not os.path.lexists(dst):
                     link_dataset(abs_src, dst)
                 linked_names.add(os.path.basename(dataset_fpath))
+            # Fail now, before any model call, if a cell cannot run here: a
+            # broken environment would otherwise fail every experiment in turn.
+            check_code_execution(backend, work_dir, timeout=code_timeout)
 
         base_agent_objs = None
         if n_threads <= 1:

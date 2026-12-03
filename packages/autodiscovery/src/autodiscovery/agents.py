@@ -439,6 +439,60 @@ def _process_sandbox_venv() -> str:
         return _sandbox_venv_dir.name
 
 
+def build_host_backend(backend: str, work_dir: str) -> _IPythonBackendAdapter:
+    """Return the sandbox for a backend that runs cells on this machine.
+
+    ``process`` runs each cell in an isolated venv in a subprocess. ``local``
+    uses the job's own Python environment, with no per-cell venv; it still runs
+    each cell in a child process (use_subprocess), which is what makes the
+    timeout enforceable, so the difference from ``process`` is only that the
+    cell sees the job's installed packages rather than a curated venv.
+    """
+    if backend == "process":
+        from code_execution import ProcessIPythonBackend
+
+        return _IPythonBackendAdapter(
+            ProcessIPythonBackend(cwd=work_dir, sandbox_venv_path=_process_sandbox_venv())
+        )
+    if backend == "local":
+        from code_execution import LocalIPythonBackend
+
+        return _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True)
+    raise ValueError(f"unknown code execution backend: {backend!r}")
+
+
+class CodeExecutionUnavailableError(RuntimeError):
+    """A trivial cell failed, so no experiment's code could run either."""
+
+
+def check_code_execution(backend: str, work_dir: str, *, timeout: float) -> None:
+    """Run one trivial cell exactly as experiment cells run, and raise if it fails.
+
+    Without this check, an environment that cannot run code (no way to build
+    the sandbox, say) fails each experiment in turn, and the search spends its
+    whole budget on failures.
+    """
+    transform = SimpleCodeBlockTransform(
+        working_dir=code_transform_working_dir(backend, work_dir, None)
+    )
+    probe = json.dumps({"code": "import matplotlib\nimport pandas\n"})
+    message = transform.apply_transform([{"content": probe}])[-1]
+    code = message["content"].removeprefix("```python\n").removesuffix("\n```")
+
+    hint = f"AutoDiscovery cannot run code with the {backend!r} backend on this machine"
+    try:
+        result = _run_async(build_host_backend(backend, work_dir).run_code(code, timeout))
+    except Exception as e:
+        raise CodeExecutionUnavailableError(f"{hint}: {type(e).__name__}: {e}") from e
+    if not result.success:
+        detail = (
+            f"{result.error.etype}: {result.error.evalue}\n{''.join(result.error.traceback)}"
+            if result.error
+            else (result.stderr or "the cell failed with no output")
+        )
+        raise CodeExecutionUnavailableError(f"{hint}. A trivial cell failed:\n{detail}")
+
+
 class SimpleCodeBlockTransform(transforms.MessageTransform):
     """Simple transform that extracts code from JSON and wraps it in markdown code blocks."""
 
@@ -838,37 +892,14 @@ def install(package):
             f"Using Modal sandbox with bucket gs://{bucket_name}/{key_prefix} mounted at {modal_mount_path}"
         )
         print(f"Working directory will be: {modal_working_dir}")
-    elif backend == "process":
-        # Use isolated subprocess for code execution
-        from code_execution import ProcessIPythonBackend
-
-        process_backend = ProcessIPythonBackend(
-            cwd=work_dir, sandbox_venv_path=_process_sandbox_venv()
-        )
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(process_backend),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using process backend with work_dir: {work_dir}")
-    elif backend == "local":
-        # Local: the job's own Python environment, with no per-cell venv.
-        # It still runs each cell in a child process (use_subprocess), which is
-        # what LocalCommandLineCodeExecutor used to give us and what makes the
-        # timeout enforceable; the difference from `process` is only that the
-        # cell sees the job's installed packages rather than a curated venv.
-        from code_execution import LocalIPythonBackend
-
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using local backend with work_dir: {work_dir}")
     else:
-        raise ValueError(f"unknown code execution backend: {backend!r}")
+        executor = SandboxCodeExecutor(
+            build_host_backend(backend, work_dir),
+            timeout=code_timeout,
+            vision_model=vision_model,
+            usage_tracker=usage_tracker,
+        )
+        print(f"Using {backend} backend with work_dir: {work_dir}")
 
     # Create an agent with code executor configuration.
     code_executor = ConversableAgent(

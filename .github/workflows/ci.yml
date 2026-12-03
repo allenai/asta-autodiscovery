@@ -7,9 +7,6 @@ on:
   pull_request:
     branches:
       - main
-    # labeled: adding the `integration` label starts the real-model job on a PR.
-    types: [opened, synchronize, reopened, labeled]
-  workflow_dispatch:
 
 jobs:
   # This build is purely for CI. The built images are not pushed anywhere.
@@ -159,8 +156,7 @@ jobs:
   # The auto-discovery CLI runs on users' own machines, Windows among them, and
   # is installed with plain pip. This installs the engine with pip, takes uv off
   # PATH, and runs the engine and code-execution unit tests with real venvs and
-  # real cells. test_cli_end_to_end.py runs the CLI itself against a stub model,
-  # which is how refused symlinks and awkward file names are covered.
+  # real cells.
   unit-tests-windows:
     name: Unit tests (Windows, pip, Python ${{ matrix.python }})
     runs-on: windows-latest
@@ -195,16 +191,13 @@ jobs:
           if (Get-Command uv -ErrorAction SilentlyContinue) { throw 'uv is still on PATH' }
           python -m pytest -m "not modal and not adc" packages/code_execution packages/autodiscovery
 
-  # Integration: one experiment through the CLI against a real model, on every
-  # supported OS and Python, with uv on PATH and without. Nothing is mocked. It
-  # needs the repository secrets OPENAI_API_KEY, VERTEXAI_PROJECT and
-  # VERTEX_CREDENTIALS_JSON (a service-account key). It spends model budget, so
-  # it runs on pushes to main, when started by hand, and on a pull request from
-  # this repository that carries the `integration` label. If a secret is
-  # missing, the job fails rather than pass untested.
+  # Integration: the CLI itself, started as a child process the way a user
+  # starts it, on every supported OS and Python, with uv on PATH and without.
+  # The model is a stub HTTP server, so no key is needed; the code cells,
+  # sandboxes and dataset links are real. integration_tests/README.md says how
+  # to run the same thing against a real model.
   cli-integration:
-    name: CLI integration (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.uv }}, ${{ matrix.model }})
-    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'integration') && github.event.pull_request.head.repo.full_name == github.repository) }}
+    name: CLI integration (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.uv }})
     runs-on: ${{ matrix.os }}-latest
 
     strategy:
@@ -213,7 +206,6 @@ jobs:
         os: [ubuntu, windows]
         python: ["3.12", "3.13", "3.14"]
         uv: [with uv, without uv]
-        model: [vertex_ai/gemini-3.8-flash, openai/gpt-6-luna]
 
     defaults:
       run:
@@ -235,24 +227,8 @@ jobs:
       - name: Install with pip
         run: python -m pip install --disable-pip-version-check pytest -e packages/code_execution -e packages/autodiscovery_modal -e packages/autodiscovery
 
-      - name: Write the Vertex credentials
-        if: ${{ startsWith(matrix.model, 'vertex_ai/') }}
-        env:
-          VERTEX_CREDENTIALS_JSON: ${{ secrets.VERTEX_CREDENTIALS_JSON }}
+      - name: Run the CLI against a stub model
         run: |
-          if (-not $env:VERTEX_CREDENTIALS_JSON) { throw 'The VERTEX_CREDENTIALS_JSON secret is not set' }
-          $key = Join-Path $env:RUNNER_TEMP 'vertex-key.json'
-          Set-Content -Path $key -Value $env:VERTEX_CREDENTIALS_JSON -Encoding utf8NoBOM
-          "GOOGLE_APPLICATION_CREDENTIALS=$key" >> $env:GITHUB_ENV
-
-      - name: Run one experiment against ${{ matrix.model }}
-        env:
-          AUTODISCOVERY_LIVE_MODEL: ${{ matrix.model }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          VERTEXAI_PROJECT: ${{ secrets.VERTEXAI_PROJECT }}
-          VERTEXAI_LOCATION: global
-        run: |
-          if ('${{ matrix.model }}'.StartsWith('openai/') -and -not $env:OPENAI_API_KEY) { throw 'The OPENAI_API_KEY secret is not set' }
           if ('${{ matrix.uv }}' -eq 'without uv') {
             $sep = [IO.Path]::PathSeparator
             $env:PATH = ($env:PATH -split $sep | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv')) -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join $sep

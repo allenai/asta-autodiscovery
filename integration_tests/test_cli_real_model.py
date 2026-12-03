@@ -1,9 +1,6 @@
 """One experiment through the CLI against a real model. Nothing here is a stub.
 
-Runs only when AUTODISCOVERY_LIVE_MODEL names a model and that provider's
-credentials are in the environment, as in the "CLI, real model" CI job:
-
-    AUTODISCOVERY_LIVE_MODEL=openai/gpt-6-luna pytest integration_tests/test_cli_real_model.py
+Skipped unless AUTODISCOVERY_LIVE_MODEL names a model; see README.md in this directory.
 """
 
 from __future__ import annotations

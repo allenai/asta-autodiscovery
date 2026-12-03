@@ -192,7 +192,7 @@ parameters, belief mode, execution backend, etc.).
 ## Publishing to PyPI
 
 Releases are cut from a git tag and published via the
-[`publish-to-pypi`](https://github.com/allenai/asta-autodiscovery/blob/main/.github/workflows/publish-to-pypi.yml)
+[`publish-to-pypi`](https://github.com/allenai/asta-autodiscovery/actions/workflows/publish-to-pypi.yml)
 workflow.
 
 Steps:

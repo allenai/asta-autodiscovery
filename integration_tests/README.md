@@ -42,7 +42,8 @@ export ANTHROPIC_API_KEY=<key>
 AUTODISCOVERY_LIVE_MODEL=anthropic/claude-opus-5 make test-integration
 ```
 
-To run only the real-model test, add `PYTEST_ARGS="-k real_model"`.
+To run only the real-model test and watch the run as it goes, add
+`PYTEST_ARGS="-k real_model -s"`. Without `-s`, pytest prints nothing until the test ends.
 
 ### Another Python version, or without uv
 

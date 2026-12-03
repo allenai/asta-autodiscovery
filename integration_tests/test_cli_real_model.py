@@ -42,10 +42,22 @@ def test_one_experiment_with_a_real_model(tmp_path: Path, backend: str) -> None:
         *("--out_dir", str(out_dir)),
         str(data),
     ]
-    proc = subprocess.run(
-        command, cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=2400
-    )
-    log = proc.stdout.decode("utf-8", errors="replace")
+    # Echo the CLI's output as it arrives, so `pytest -s` shows the run's progress.
+    lines = []
+    with subprocess.Popen(
+        command,
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line)
+            sys.stdout.write(line)
+            sys.stdout.flush()
+    log = "".join(lines)
 
     assert proc.returncode == 0, log[-6000:]
     # A run whose experiments all fail still exits 0, so look at the result itself.

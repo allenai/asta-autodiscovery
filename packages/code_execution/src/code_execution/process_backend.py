@@ -77,8 +77,8 @@ if __name__ == "__main__":
 _WINDOWS = os.name == "nt"
 
 # Experiment code installs a package by running this command (a JSON list) with
-# the package name appended. It is run without a shell, so it works on Windows,
-# where the install-package shell script cannot.
+# the package name appended. It is run without a shell, so it works the same on
+# Windows.
 INSTALL_COMMAND_ENV = "CODE_EXECUTION_INSTALL_COMMAND"
 
 # Records what a sandbox venv was built with, so a venv shared by several
@@ -128,24 +128,6 @@ def _run(command: list[str]) -> None:
         raise RuntimeError(
             f"Setting up the process backend's sandbox failed: {' '.join(command)}\n{output}"
         )
-
-
-def _write_install_script(script_dir: str, install: list[str], target: str) -> None:
-    """Write the ``install-package`` shell script, which installs a package for one cell.
-
-    It runs ``install`` (see :func:`_pip_install`) with ``--target``, so packages
-    go into a per-cell directory. Experiment code is told to use the command in
-    ``INSTALL_COMMAND_ENV`` instead, which needs no shell and so also works on
-    Windows; the script stays for code that calls it by name.
-    """
-    command = " ".join(f'"{part}"' for part in install)
-    script_path = os.path.join(script_dir, "install-package")
-    with open(script_path, "w") as f:
-        f.write(f"""#!/bin/sh
-# Install a Python package into the per-process temp directory.
-exec {command} --target "{target}" --quiet "$@"
-""")
-    os.chmod(script_path, 0o755)
 
 
 # TODO: Transplant this implementation onto asta_sandbox.SandboxBase (making run_cell
@@ -273,8 +255,8 @@ class ProcessIPythonBackend:
             child_env.update(self._env)
 
         # Per-cell temp directory for any packages installed by experiment code.
-        # An `install-package` script on PATH installs into this directory
-        # with `pip install --target`, keeping the base sandbox venv clean.
+        # The command in INSTALL_COMMAND_ENV installs into this directory with
+        # `pip install --target`, keeping the base sandbox venv clean.
         cell_tmp = tempfile.mkdtemp(prefix="cell_pkgs_")
         try:
             cell_install_dir = os.path.join(cell_tmp, "lib")
@@ -285,19 +267,13 @@ class ProcessIPythonBackend:
                 f"{cell_install_dir}{os.pathsep}{existing_pp}" if existing_pp else cell_install_dir
             )
 
-            # Create an install-package script that experiment code calls
-            # to install packages into the per-process temp directory.
-            script_dir = os.path.join(cell_tmp, "bin")
-            os.makedirs(script_dir, exist_ok=True)
             install = _pip_install(self._uv, Path(python_bin))
-            if not _WINDOWS:
-                _write_install_script(script_dir, install, cell_install_dir)
             child_env[INSTALL_COMMAND_ENV] = json.dumps(
                 [*install, "--target", cell_install_dir, "--quiet"]
             )
 
             child_env["PATH"] = os.pathsep.join(
-                [script_dir, str(_venv_bin(venv_path)), child_env.get("PATH", "")]
+                [str(_venv_bin(venv_path)), child_env.get("PATH", "")]
             )
             child_env["VIRTUAL_ENV"] = str(venv_path)
 

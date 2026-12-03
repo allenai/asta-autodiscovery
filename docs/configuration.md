@@ -246,8 +246,11 @@ The AD job runs the LLM-generated experiment code through a configurable executo
 | `CODE_EXECUTION_BACKEND` | No | `process` | `process` (isolated subprocess in the job container), `local` (subprocess sharing the job's own environment), or `modal` (remote sandbox). |
 
 - `process` (default) — runs code in an isolated subprocess inside the job container, in a separate
-  sandbox venv; per-cell package installs are discarded, and no state carries across cells. No cloud
-  dependency (Modal is not required). Reads the dataset from the job's data mount.
+  sandbox venv. The sandbox venv is built once per run and shared by all of its experiments.
+  Packages installed with the provided `install()` helper go to a per-cell directory and are
+  discarded; code that runs pip against the venv directly changes it for the rest of the run. No
+  variables or imports carry across cells. No cloud dependency (Modal is not required). Reads the
+  dataset from the job's data mount.
 - `local` — runs code in a subprocess that shares the job's own Python environment, with no separate
   sandbox venv. Lowest overhead, least isolated: generated code sees, and installs into, the packages
   the job itself runs on.

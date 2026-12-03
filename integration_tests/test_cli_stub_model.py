@@ -4,7 +4,7 @@ The CLI is started the way a user starts it, as a child process with its output
 piped, and runs two experiments whose code really executes. Everything on the
 way is exercised on the platform the tests run on: linking the dataset into the
 working directory, the chdir each cell starts with, the backend's sandbox, the
-`install-package` command, and writing model text the platform's default
+install helper, and writing model text the platform's default
 encoding cannot hold. On Windows each of those failed in 2.0.0.
 
 The model is a local HTTP server that answers every request with the smallest
@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from autodiscovery.agents import install_helper_code
 
 # Characters real models emit that cp1252, Windows' default encoding for files
 # and pipes, cannot encode (χ, ≥, →, ρ, ≈).
@@ -55,7 +56,6 @@ print(df.describe())
 REFUSE_LINKS = """\
 import os
 import sys
-import tempfile
 
 _refuse = os.environ.get("AUTODISCOVERY_TEST_REFUSE_LINKS", "").split(",")
 
@@ -66,92 +66,27 @@ def _refused(*args, **kwargs):
     raise error
 
 
-def _symlink_allowed():
-    with tempfile.TemporaryDirectory() as d:
-        src = os.path.join(d, "a")
-        open(src, "w").close()
-        try:
-            os.symlink(src, os.path.join(d, "b"))
-        except OSError:
-            return False
-        return True
-
-
-def _drop_symlink_privilege():
-    import ctypes
-    from ctypes import wintypes
-
-    class LUID(ctypes.Structure):
-        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
-
-    class TOKEN_PRIVILEGES(ctypes.Structure):
-        _fields_ = [("Count", wintypes.DWORD), ("Luid", LUID), ("Attributes", wintypes.DWORD)]
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    advapi32.OpenProcessToken.argtypes = [
-        wintypes.HANDLE,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.HANDLE),
-    ]
-    advapi32.LookupPrivilegeValueW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
-        ctypes.POINTER(LUID),
-    ]
-    advapi32.AdjustTokenPrivileges.argtypes = [
-        wintypes.HANDLE,
-        wintypes.BOOL,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-    ]
-    token = wintypes.HANDLE()
-    # TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
-    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0020 | 0x0008, token):
-        return
-    privileges = TOKEN_PRIVILEGES(Count=1, Attributes=0x0004)  # SE_PRIVILEGE_REMOVED
-    if advapi32.LookupPrivilegeValueW(
-        None, "SeCreateSymbolicLinkPrivilege", ctypes.byref(privileges.Luid)
-    ):
-        advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(privileges), 0, None, None)
-    kernel32.CloseHandle(token)
-
-
-if "symlink" in _refuse:
-    if os.name == "nt":
-        try:
-            _drop_symlink_privilege()
-        except Exception as e:
-            print(f"could not drop the symlink privilege: {e!r}", file=sys.stderr)
-    if "venv" in sys.orig_argv[1:4]:
-        # Off Windows a venv is made of symlinks to its interpreter; one built from
-        # copies does not always start. Windows builds a venv from copies anyway.
-        pass
-    elif _symlink_allowed():
+# Only in the CLI itself: sandbox builds and code cells keep their links.
+if sys.orig_argv[1:3] == ["-m", "autodiscovery.easy"]:
+    if "symlink" in _refuse:
         os.symlink = _refused
-        print("symlinks refused: by a replaced os.symlink", file=sys.stderr)
-    else:
-        print("symlinks refused: by the operating system", file=sys.stderr)
-if "hardlink" in _refuse:
-    os.link = _refused
+    if "hardlink" in _refuse:
+        os.link = _refused
 """
 
 # Not ASCII, and not in cp1252 either.
 INTENT = "Focus on dose-response effects (χ² ≥ 3.84)"
 
 
-def _install_snippet(messages: list[dict]) -> str:
-    """Return the install() helper the CLI tells the model to define, plus one call."""
-    for message in messages:
-        text = message.get("content") if isinstance(message.get("content"), str) else ""
-        found = re.search(r"\n((?:import [^\n]+\n)+\ndef install\(package\):\n    [^\n]+\n)", text)
-        if found:
-            return found.group(1) + "install('six')\nimport six\nprint('six', six.__version__)\n"
-    return ""
+def _install_six(model: str) -> str:
+    """Return the install() helper the CLI gives the model for this backend, plus one call.
+
+    The test names the backend in the model name, as ``stub-<backend>``.
+    """
+    backend = model.removeprefix("stub-")
+    return (
+        install_helper_code(backend) + "install('six')\nimport six\nprint('six', six.__version__)\n"
+    )
 
 
 def _instance(schema: dict, defs: dict, name: str = "") -> object:
@@ -186,7 +121,7 @@ def _answer(body: dict) -> str:
     json_schema = response_format["json_schema"]
     schema = json_schema.get("schema", {})
     if json_schema.get("name") == "ExperimentCode" or set(schema.get("properties", {})) == {"code"}:
-        return json.dumps({"code": CELL.format(install=_install_snippet(body.get("messages", [])))})
+        return json.dumps({"code": CELL.format(install=_install_six(body.get("model", "")))})
     return json.dumps(_instance(schema, schema.get("$defs", {})))
 
 
@@ -266,11 +201,13 @@ def _run_cli(
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(site_dir), env.get("PYTHONPATH")]))
         env["AUTODISCOVERY_TEST_REFUSE_LINKS"] = refuse_links
 
+    backend = arguments[arguments.index("--backend") + 1] if "--backend" in arguments else "process"
     command = [
         sys.executable,
         "-m",
         "autodiscovery.easy",
-        *("--model", "openai/stub"),
+        # The stub reads the backend from the model name: it answers with that backend's install helper.
+        *("--model", f"openai/stub-{backend}"),
         *("--k_experiments", "2"),
         *("--n_belief_samples", "2"),
         *("--name", "Plants"),
@@ -288,8 +225,6 @@ def _run_cli(
     log = proc.stdout.decode("utf-8", errors="replace")
 
     assert "UnicodeEncodeError" not in log
-    if refuse_links:
-        assert "symlinks refused: by" in log
     # The working directory, which holds links to the data or copies of it, is
     # gone however the run ended.
     assert not list(temp_dir.glob("autodiscovery_work_*"))
@@ -329,7 +264,7 @@ def test_cli_runs_experiments_end_to_end(
     assert f"dataset is a symlink: {not refuse_links}" in log, log[-4000:]
     assert ("copying it there instead" in log) == ("hardlink" in refuse_links)
     if backend == "process":
-        # The cell installed a package with the install-package command and imported it.
+        # The cell installed a package with the install helper and imported it.
         assert re.search(r"six 1\.", log), log[-4000:]
 
     assert json.loads((out_dir / "args.json").read_text(encoding="utf-8"))["user_query"] == INTENT

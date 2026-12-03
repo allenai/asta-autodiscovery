@@ -79,16 +79,16 @@ environment, did not, so those cells failed and had to be retried.
 The temporary directory holding the dataset links, or copies, is removed when
 the run ends. 2.0.0 left it in the system temp directory. Files that experiment
 code wrote there go with it.
+The run's `metadata.json` is also written to `<out_dir>`,
+so `python -m autodiscovery.report <out_dir>` still finds the run's name,
+description and datasets afterwards.
 
-### Changed: the reviewer fails an experiment only when its main result is unsound
+### Removed: the `install-package` script in the `process` sandbox
 
-The experiment reviewer was told to fail an experiment for any issue or
-inconsistency against its plan, so sound experiments were thrown out for a
-missing secondary diagnostic or robustness check. It now fails an experiment
-only when the hypothesis was not tested, the code does not do what the analysis
-claims, the results are misreported, or the method is invalid for the data.
-Other gaps go in its feedback. More experiments pass, on every backend and in
-hosted runs.
+Experiment code installs a package with the command in the
+`CODE_EXECUTION_INSTALL_COMMAND` environment variable, which needs no shell.
+The `install-package` shell script that 2.0.0 put on a cell's `PATH` is gone;
+the prompt no longer mentioned it and it could not work on Windows.
 
 ## 2.0.0
 

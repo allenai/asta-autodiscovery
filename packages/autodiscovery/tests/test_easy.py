@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -52,6 +53,9 @@ def test_the_working_directory_is_removed_after_the_run(tmp_path, monkeypatch):
     (engine_args,) = captured
     assert not os.path.exists(engine_args.work_dir)
     assert dataset.exists()
+    # What a report rebuilt later needs is in out_dir, not only in the deleted directory.
+    metadata = json.loads((tmp_path / "out" / "metadata.json").read_text(encoding="utf-8"))
+    assert [d["name"] for d in metadata["datasets"]] == ["d.csv"]
 
 
 def test_a_failed_startup_check_ends_the_run_with_its_message(tmp_path, monkeypatch):

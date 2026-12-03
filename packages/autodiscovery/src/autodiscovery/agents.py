@@ -618,6 +618,31 @@ def get_llm_config(
     return {"config_list": [entry], "cache_seed": None}
 
 
+def install_helper_code(backend: str) -> str:
+    """Return the Python source of the ``install(package)`` helper for ``backend``.
+
+    The programmer agent is told to define it in a cell that needs a package
+    the environment lacks.
+    """
+    if backend == "process":
+        # The process backend gives each cell a command that installs into a
+        # per-cell temp directory: a JSON list in the environment, run without
+        # a shell, so it works the same on Windows.
+        from code_execution.process_backend import INSTALL_COMMAND_ENV
+
+        return f"""\nimport json
+import os
+import subprocess
+
+def install(package):
+    subprocess.check_call([*json.loads(os.environ["{INSTALL_COMMAND_ENV}"]), package])\n\n\n"""
+    return """\nimport subprocess
+import sys
+
+def install(package):
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", package])\n\n\n"""
+
+
 def get_agents(
     work_dir,
     *,
@@ -713,22 +738,7 @@ def get_agents(
         human_input_mode="NEVER",
     )
 
-    if backend == "process":
-        # The process backend gives each cell a command that installs into a
-        # per-cell temp directory: a JSON list in the environment, run without
-        # a shell, so it works the same on Windows.
-        install_snippet = """\nimport json
-import os
-import subprocess
-
-def install(package):
-    subprocess.check_call([*json.loads(os.environ["CODE_EXECUTION_INSTALL_COMMAND"]), package])\n\n\n"""
-    else:
-        install_snippet = """\nimport subprocess
-import sys
-
-def install(package):
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", package])\n\n\n"""
+    install_snippet = install_helper_code(backend)
 
     # Experiment Programmer
     experiment_programmer = ConversableAgent(
@@ -778,19 +788,15 @@ def install(package):
         human_input_mode="NEVER",
     )
 
-    # Experiment Reviewer. It fails an experiment only when the central finding is
-    # unsound. Told to fail on any gap against the plan, it threw out most sound
-    # experiments for missing secondary diagnostics.
+    # Experiment Reviewer
     experiment_reviewer = ConversableAgent(
         name="experiment_reviewer",
         llm_config={**llm_config, "response_format": ExperimentReviewer},
         system_message=(
             "You are a research scientist responsible for holistically reviewing the entire experiment pipeline, i.e., the generated code, the output, and the analysis w.r.t. the original experiment plan. "
-            "Assess whether the experiment was faithfully implemented and whether the hypothesis was in fact tested. "
-            "Judge the experiment on whether its central finding is sound and supported by the code and the output. "
-            "Return the success status as **false** only for problems that undermine that finding: the hypothesis was not actually tested, the code does not do what the analysis claims, the results are misreported, or the method is invalid for these data. "
-            "Missing secondary diagnostics, unreported robustness or sensitivity checks, and deliverables listed in the plan that go beyond what the hypothesis requires are **not** grounds for failure: note them in your feedback and return the success status as **true**. "
-            "When you return **true**, provide a summary of the hypothesis, experiment results, and findings."
+            "Assess whether the experiment was faithfully implemented, i.e., whether the implementation follows the experiment plan without significant deviation and whether the hypothesis was in fact tested sufficiently. "
+            "If you find issues or inconsistencies in any part of the experiment pipeline, return the success status as **false** and provide feedback about what is wrong. "
+            "Otherwise, return the success status as **true** and provide a summary of the hypothesis, experiment results, and findings."
         ),
         human_input_mode="NEVER",
     )

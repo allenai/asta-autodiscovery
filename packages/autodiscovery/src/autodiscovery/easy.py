@@ -316,8 +316,15 @@ def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_d
         work_dir=work_dir,
     )
     metadata_path = os.path.join(work_dir, "metadata.json")
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+    # The engine reads the copy in work_dir, because it looks for the datasets
+    # beside the metadata file. The copy in out_dir outlives the working
+    # directory: `python -m autodiscovery.report <out_dir>` reads the run's
+    # name, description and datasets from it.
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for path in (metadata_path, os.path.join(out_dir, "metadata.json")):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
 
     print(f"Metadata written to {metadata_path}")
     print(f"Working directory: {work_dir}")
@@ -328,7 +335,7 @@ def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_d
     engine_args = Namespace(
         dataset_metadata=metadata_path,
         dataset_metadata_type="asta",
-        out_dir=os.path.abspath(args.out_dir),
+        out_dir=out_dir,
         work_dir=work_dir,
         n_experiments=args.n_experiments,
         model=args.model,

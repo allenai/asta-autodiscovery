@@ -136,12 +136,18 @@ jobs:
   # credentials, so no secrets are required and it is safe on PRs (including
   # forks).
   unit-tests:
-    name: Unit tests
+    name: Unit tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every Python the published packages support (requires-python is >=3.12).
+        python: ["3.12", "3.13", "3.14"]
+
     env:
-      # Pin the interpreter (requires-python is >=3.13); uv installs it on demand.
-      UV_PYTHON: "3.13"
+      # uv installs the interpreter on demand.
+      UV_PYTHON: ${{ matrix.python }}
 
     steps:
       - name: Checkout code
@@ -152,6 +158,45 @@ jobs:
 
       - name: Run unit tests
         run: make test
+
+  # The auto-discovery CLI runs on users' own machines, Windows among them, and
+  # is installed with plain pip. This installs the engine with pip on each
+  # supported Python, takes uv off PATH, and runs the engine and code-execution
+  # tests with real venvs and real cells: dataset links, the process backend's
+  # venv layout and install-package script, and the chdir every cell starts with.
+  unit-tests-windows:
+    name: Unit tests (Windows, pip, Python ${{ matrix.python }})
+    runs-on: windows-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+
+    defaults:
+      run:
+        shell: powershell
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install with pip
+        run: |
+          python -m pip install --disable-pip-version-check pytest pytest-asyncio `
+            -e packages/code_execution -e packages/autodiscovery_modal `
+            -e packages/autodiscovery_jobs -e packages/autodiscovery
+
+      - name: Run the engine and code-execution tests without uv
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join ';'
+          if (Get-Command uv -ErrorAction SilentlyContinue) { throw 'uv is still on PATH' }
+          python -m pytest -m "not modal and not adc" packages/code_execution packages/autodiscovery
 
   # Notify the private repo once, but only after the builds and unit tests
   # succeed on a push to main. `needs` guarantees this runs only on their success.

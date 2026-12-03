@@ -24,11 +24,14 @@ import argparse
 import csv
 import json
 import os
+import shutil
+import sys
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
 
 from autodiscovery.args import add_model_arguments
+from autodiscovery.dataset import link_dataset
 from autodiscovery.llm import ModelError
 
 
@@ -38,7 +41,9 @@ def _sniff_columns(path: Path) -> list[dict[str, str]] | None:
     if suffix not in (".csv", ".tsv"):
         return None
     try:
-        with open(path, newline="") as f:
+        # UTF-8 (with or without a BOM) rather than the platform default, which on
+        # Windows would garble non-ASCII column names.
+        with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             dialect = csv.Sniffer().sniff(f.read(8192))
             f.seek(0)
             reader = csv.reader(f, dialect)
@@ -115,6 +120,20 @@ def _build_metadata(
     return metadata
 
 
+def _text_or_file(value: str) -> str:
+    """Return ``value``, or the contents of the file it names when it starts with ``@``.
+
+    Long or quoted text is easier to pass from a file: Windows PowerShell 5.1, for
+    one, drops double quotes inside an argument to a native program.
+    """
+    if not value.startswith("@"):
+        return value
+    path = Path(value[1:])
+    if not path.is_file():
+        raise argparse.ArgumentTypeError(f"no such file: {path}")
+    return path.read_text(encoding="utf-8-sig")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the simplified CLI."""
     parser = argparse.ArgumentParser(
@@ -140,22 +159,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--name", type=str, default="", help="Short title for the run")
     run.add_argument(
         "--description",
-        type=str,
+        type=_text_or_file,
         default="",
-        help="Dataset context: provenance, collection method, known gaps",
+        help="Dataset context: provenance, collection method, known gaps (or @file)",
     )
     run.add_argument("--domain", type=str, help="Research domain (e.g. Genomics)")
     run.add_argument(
         "--intent",
-        type=str,
-        help="High-level exploration guidance (maps to --user_query in the engine)",
+        type=_text_or_file,
+        help="High-level exploration guidance, or @file (maps to --user_query in the engine)",
     )
     run.add_argument(
         "--dataset_description",
-        type=str,
+        type=_text_or_file,
         action="append",
         dest="dataset_descriptions",
-        help="Per-dataset description (repeat once per dataset, in order)",
+        help="Per-dataset description, or @file (repeat once per dataset, in order)",
     )
 
     # -- Output --------------------------------------------------------------
@@ -242,6 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def cli_main(argv: list[str] | None = None) -> None:
     """Entry point: parse args, build metadata, and run the engine."""
+    # Never fail a run over printing a character the console or pipe cannot encode:
+    # piped or redirected output on Windows is cp1252, and model text is not.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -262,14 +287,29 @@ def cli_main(argv: list[str] | None = None) -> None:
     except ModelError as e:
         raise SystemExit(f"{parser.prog}: error: {e}") from e
 
-    # Create a working directory with symlinks to datasets + metadata.json.
-    # Symlinks let the sandbox (which chdir's to work_dir) find files by
-    # relative path without copying potentially large data.
+    # Create a working directory with links to datasets + metadata.json.
+    # Links let the sandbox (which chdir's to work_dir) find files by relative
+    # path without copying potentially large data; link_dataset copies only
+    # where the platform allows no link.
+    from autodiscovery.agents import CodeExecutionUnavailableError
+
     work_dir = tempfile.mkdtemp(prefix="autodiscovery_work_")
+    try:
+        _run_in_work_dir(args, dataset_paths, work_dir)
+    except CodeExecutionUnavailableError as e:
+        raise SystemExit(f"{parser.prog}: error: {e}") from e
+    finally:
+        # The engine leaves deleting work_dir to its caller. It holds links to
+        # the data, or copies of it, and nothing in it outlives the run.
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_dir: str) -> None:
+    """Link the datasets into ``work_dir``, write the metadata and run the engine."""
     for p in dataset_paths:
         dst = os.path.join(work_dir, p.name)
         if not os.path.exists(dst):
-            os.symlink(str(p), dst)
+            link_dataset(str(p), dst)
 
     metadata = _build_metadata(
         name=args.name,

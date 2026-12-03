@@ -7,6 +7,67 @@ All notable changes to the published packages — [`asta-autodiscovery`][pypi]
 
 [pypi]: https://pypi.org/project/asta-autodiscovery/
 
+## 2.0.1
+
+**The `auto-discovery` CLI now runs on Windows, and on Python 3.12.** No command
+line needs to change.
+
+### Fixed: the CLI runs on Windows
+
+On 2.0.0 every experiment failed on Windows. Each cause is fixed:
+
+- Datasets are linked into the working directory with a symlink, then a hard
+  link, then a copy. Windows refuses symlinks without Developer Mode or an
+  administrator token, and 2.0.0 stopped there with `WinError 1314`.
+- The working-directory path at the top of each code cell is written as a
+  Python literal. A path such as `C:\Users\...` was a syntax error in every
+  cell.
+- The `process` backend finds its sandbox's Python in `Scripts\python.exe`,
+  writes `install-package` as a batch file, and joins `PATH` and `PYTHONPATH`
+  with the platform's separator.
+- Result files are written as UTF-8, and CSV headers are read as UTF-8. Printing
+  a character the console cannot encode no longer ends the run.
+
+If the `auto-discovery` launcher is blocked on a managed machine, run the same
+CLI as `python -m autodiscovery.easy`.
+
+### Fixed: a run stops at startup when code cannot run
+
+`--backend process` and `--backend local` now run one trivial cell before the
+first model call. If it fails, or a dataset is not in the working directory, the
+run stops with the error. On 2.0.0 such a run carried on, and each failure was
+recorded as an experiment until the budget was spent.
+
+### Changed: the `process` backend no longer needs uv
+
+Without [uv](https://docs.astral.sh/uv/) the sandbox is built with Python's own
+`venv` and pip. 2.0.0 failed every experiment with `uv is required for
+ProcessIPythonBackend`. uv is still used when it is installed, because it is
+faster, and it is found when the CLI was started by `uv run` or `uv tool run`
+even if it is not on `PATH`.
+
+### Changed: Python 3.12 is supported
+
+`requires-python` is `>=3.12` for all three packages, and `matplotlib` is
+`>=3.10` rather than pinned to `3.10`.
+
+### Changed: the published packages pin each other
+
+`asta-autodiscovery` requires `asta-autodiscovery-modal` and
+`asta-code-execution` at exactly its own version, so upgrading one with pip
+brings the others along.
+
+### Added: `@file` for long text arguments
+
+`--description`, `--intent` and `--dataset_description` accept `@path` and read
+the text from that file as UTF-8. Windows PowerShell 5.1 drops double quotes
+inside an argument to a native program.
+
+### Changed: the CLI deletes its working directory
+
+The temporary directory holding the dataset links, or copies, is removed when
+the run ends, however it ends. 2.0.0 left it in the system temp directory.
+
 ## 2.0.0
 
 **Every run must now name its model.** A command line that relied on the 1.x

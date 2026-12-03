@@ -10,12 +10,13 @@ from datetime import datetime
 from time import time
 
 from autodiscovery import datalib, llm
-from autodiscovery.agents import get_agents
+from autodiscovery.agents import check_code_execution, get_agents
 from autodiscovery.args import EMBEDDING_MODEL_ENV, MODEL_ENV, ArgParser
 from autodiscovery.beliefs import calculate_prior_and_posterior_beliefs
 from autodiscovery.dataset import (
     get_datasets_fpaths,
     get_load_dataset_experiment,
+    link_dataset,
     resolve_local_dataset_source,
 )
 from autodiscovery.future_utils import gather_completed_futures
@@ -445,7 +446,7 @@ def run_mcts(
         # For Modal sandbox, files are in GCS and will be mounted directly.
         # For local/process backends, ensure every dataset is reachable from
         # work_dir so that the sandbox (which chdir's there) can find files.
-        # We symlink anything that isn't already under work_dir.
+        # We link anything that isn't already under work_dir.
         if backend != "modal":
             for dataset_fpath in dataset_paths:
                 # Resolve to the real file (handles the webstack's data/ layout).
@@ -455,7 +456,15 @@ def run_mcts(
                     continue
                 dst = os.path.join(work_dir, os.path.basename(dataset_fpath))
                 if not os.path.lexists(dst):
-                    os.symlink(abs_src, dst)
+                    link_dataset(abs_src, dst)
+            # Fail now, before any model call, if a cell cannot run here: a
+            # broken environment would otherwise fail every experiment in turn.
+            check_code_execution(
+                backend,
+                work_dir,
+                [os.path.basename(p) for p in dataset_paths],
+                timeout=code_timeout,
+            )
 
         base_agent_objs = None
         if n_threads <= 1:

@@ -207,12 +207,12 @@ def create() -> Blueprint:
             return jsonify({"error": "Failed to link context to Asta thread"}), 500
 
         dataset_attachments = "".join(
-            f'\n<artifact id="{a.artifact_id}" type="dataset">{html.escape(a.name)}</artifact>'
+            f'\n<artifact id="{a.artifact_id}">{html.escape(a.name)}</artifact>'
             for a in dataset_artifacts
         )
         formatted_query = (
             f"{req.query}\n\n"
-            f'<artifact id="{stored_manifest.artifact_id}" type="analysis_context">Autodiscovery_context.json</artifact>'
+            f'<artifact id="{stored_manifest.artifact_id}">Autodiscovery_context.json</artifact>'
             f"{dataset_attachments}"
         )
 

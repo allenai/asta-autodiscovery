@@ -32,6 +32,7 @@ class RunDetails:
         status_checked_at: ISO timestamp of last status check
         finished_at_raw: ISO timestamp when job finished (terminal status)
         origin_url: Base URL where the run was submitted from (e.g., https://asta.allenai.org)
+        credits: Credits-backend hold for the run (backend, reservation id, settlement)
     """
 
     execution_id: str | None = None
@@ -40,6 +41,7 @@ class RunDetails:
     status_checked_at: str | None = None
     finished_at_raw: str | None = field(default=None, metadata={"json_key": "finished_at"})
     origin_url: str | None = None
+    credits: dict[str, Any] | None = None
 
     @property
     def finished_at(self) -> datetime | None:
@@ -62,6 +64,7 @@ class RunDetails:
             "status_checked_at": self.status_checked_at,
             "finished_at": self.finished_at_raw,
             "origin_url": self.origin_url,
+            "credits": self.credits,
         }
 
     @classmethod
@@ -73,6 +76,7 @@ class RunDetails:
             status=data.get("status", "CREATED"),
             status_checked_at=data.get("status_checked_at"),
             finished_at_raw=data.get("finished_at"),
+            credits=data.get("credits"),
             origin_url=data.get("origin_url"),
         )
 

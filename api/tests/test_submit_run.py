@@ -56,7 +56,7 @@ def test_a_stored_warmstart_path_is_not_passed_to_the_job(client, tmp_path):
     )
 
     with (
-        patch.object(runs_api, "check_experiment_limits"),
+        patch.object(runs_api, "validate_experiment_count"),
         patch.object(JobManager, "run_job", return_value="exec-1") as run_job,
     ):
         client.post("/api/runs/submit", json={"runid": "run-1"})

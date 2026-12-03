@@ -696,8 +696,7 @@ def install(package):
         human_input_mode="NEVER",
     )
 
-    # Experiment Reviewer. It fails an experiment only when the central finding is
-    # unsound; gaps such as a missing secondary diagnostic go in its feedback.
+    # Experiment Reviewer
     experiment_reviewer = ConversableAgent(
         name="experiment_reviewer",
         llm_config={**llm_config, "response_format": ExperimentReviewer},

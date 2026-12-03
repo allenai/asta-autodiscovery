@@ -5,12 +5,12 @@ description = "Open-ended Scientific Discovery via Bayesian Surprise"
 readme = "RELEASE.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
     "pip",
     "numpy>=2.0.0",
     "pandas>=2.2.0",
-    "matplotlib>=3.10",
+    "matplotlib==3.10",
     "IPython>=9.9.0",
     "ag2==0.10",
     # litellm's vertex_ai transport authenticates via google.auth (ADC).
@@ -22,8 +22,8 @@ dependencies = [
     "boto3",
     "tenacity>=9.1.2",
     "litellm>=1.106.0,<2",
-    "asta-autodiscovery-modal==2.0.1",
-    "asta-code-execution==2.0.1",
+    "asta-autodiscovery-modal",
+    "asta-code-execution",
 ]
 
 

@@ -136,18 +136,12 @@ jobs:
   # credentials, so no secrets are required and it is safe on PRs (including
   # forks).
   unit-tests:
-    name: Unit tests (Python ${{ matrix.python }})
+    name: Unit tests
     runs-on: ubuntu-latest
 
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every Python the published packages support (requires-python is >=3.12).
-        python: ["3.12", "3.13", "3.14"]
-
     env:
-      # uv installs the interpreter on demand.
-      UV_PYTHON: ${{ matrix.python }}
+      # Pin the interpreter (requires-python is >=3.13); uv installs it on demand.
+      UV_PYTHON: "3.13"
 
     steps:
       - name: Checkout code
@@ -160,12 +154,10 @@ jobs:
         run: make test
 
   # The auto-discovery CLI runs on users' own machines, Windows among them, and
-  # is installed with plain pip. This installs the engine with pip on each
-  # supported Python, takes uv off PATH, and runs the engine and code-execution
-  # tests with real venvs and real cells: dataset links, the process backend's
-  # venv layout and install-package script, and the chdir every cell starts with.
-  # test_cli_end_to_end.py runs the CLI itself, as a child process against a stub
-  # model, on the local and process backends.
+  # is installed with plain pip. This installs the engine with pip, takes uv off
+  # PATH, and runs the engine and code-execution tests with real venvs and real
+  # cells. test_cli_end_to_end.py runs the CLI itself, as a child process against
+  # a stub model, on the local and process backends.
   unit-tests-windows:
     name: Unit tests (Windows, pip, Python ${{ matrix.python }})
     runs-on: windows-latest
@@ -173,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13", "3.14"]
+        python: ["3.13", "3.14"]
 
     defaults:
       run:

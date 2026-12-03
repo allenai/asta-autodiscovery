@@ -9,33 +9,40 @@ All notable changes to the published packages — [`asta-autodiscovery`][pypi]
 
 ## 2.0.1
 
-**The `auto-discovery` CLI now runs on Windows, and on Python 3.12.** One command
-line needs to change: a `--description`, `--intent` or `--dataset_description`
-whose text starts with `@` now needs a second one (`@@alice ...`), because `@`
-reads the text from a file. See below.
+**The `auto-discovery` CLI now runs on Windows.** No command line needs to
+change.
 
 ### Fixed: the CLI runs on Windows
 
 On 2.0.0 every experiment failed on Windows. Each cause is fixed:
 
-- Datasets are linked into the working directory with a symlink, then hard
-  links, then a copy. Windows refuses symlinks without Developer Mode or an
-  administrator token, and 2.0.0 stopped there with `WinError 1314`. A hard link
-  needs the data on the same volume as the temp directory and is not used for a
-  read-only file; otherwise the file is copied for the length of the run.
+- Datasets are linked into the working directory with a symlink, then a hard
+  link, then a copy. Windows refuses symlinks without Developer Mode or an
+  administrator token, and 2.0.0 stopped there with `WinError 1314`.
 - The working-directory path at the top of each code cell is written as a
   Python literal. A path such as `C:\Users\...` was a syntax error in every
   cell.
 - The `process` backend finds its sandbox's Python in `Scripts\python.exe` and
   joins `PATH` and `PYTHONPATH` with the platform's separator. Experiment code
-  installs a package by running a command taken from the environment, with no
-  shell in between, so `scikit-learn>=1.3` is not read as a redirection.
-- Result files are written as UTF-8, and CSV headers and metadata are read as
-  UTF-8. Printing a character the console cannot encode no longer ends the run.
-- Files in a dataset directory are named with forward slashes in the prompt.
+  installs a package with a command taken from the environment, where it used
+  a shell script.
+- The results CSV is written as UTF-8, and printing a character the console
+  cannot encode no longer ends the run. Windows' default encoding cannot hold
+  the symbols model text is full of (χ², ≥, →).
 
 If the `auto-discovery` launcher is blocked on a managed machine, run the same
 CLI as `python -m autodiscovery.easy`.
+
+### Fixed: the `process` backend no longer needs uv
+
+Without [uv](https://docs.astral.sh/uv/) the sandbox is built with Python's own
+`venv` and pip. 2.0.0 failed every experiment with `uv is required for
+ProcessIPythonBackend`, and the run carried on. uv is still used when it is
+installed, because it is faster, and it is found when the CLI was started by
+`uv run` or `uv tool run` even if it is not on `PATH`.
+
+A run now builds one sandbox. 2.0.0 built a new one, installing numpy, pandas,
+scipy and the rest, for every worker thread of every batch.
 
 ### Fixed: with more than one thread, cells could not find the data
 
@@ -44,55 +51,11 @@ its cells in a directory of its own. The datasets were linked only into the
 directory the first cell ran in, so on every platform the cells of later batches
 found no data and failed. They are now linked into each thread's directory.
 
-The `process` backend also built a new sandbox, installing numpy, pandas, scipy
-and the rest, for every thread of every batch. A run now builds one.
-
-### Fixed: a run stops at startup when code cannot run
-
-`--backend process` and `--backend local` now run one trivial cell before the
-first model call. If it fails, or a dataset is not in the working directory, the
-run stops with the error. On 2.0.0 such a run carried on, and each failure was
-recorded as an experiment until the budget was spent.
-
-### Changed: the `process` backend no longer needs uv
-
-Without [uv](https://docs.astral.sh/uv/) the sandbox is built with Python's own
-`venv` and pip. 2.0.0 failed every experiment with `uv is required for
-ProcessIPythonBackend`. uv is still used when it is installed, because it is
-faster, and it is found when the CLI was started by `uv run` or `uv tool run`
-even if it is not on `PATH`.
-
-### Changed: Python 3.12 is supported
-
-`requires-python` is `>=3.12` for all three packages, and `matplotlib` is
-`>=3.10` rather than pinned to `3.10`.
-
-### Changed: `asta-autodiscovery` pins the other two packages
-
-`asta-autodiscovery` requires `asta-autodiscovery-modal` and
-`asta-code-execution` at exactly its own version, so upgrading it with pip
-brings them along.
-
-### Added: `@file` for long text arguments
-
-`--description`, `--intent` and `--dataset_description` accept `@path` and read
-the text from that file. Windows PowerShell 5.1 drops double quotes inside an
-argument to a native program. The file is UTF-8, or UTF-16 with a byte-order
-mark, which is what `>` and `Out-File` write there. Text that itself starts with
-`@` is written `@@...`.
-
 ### Changed: the CLI deletes its working directory
 
 The temporary directory holding the dataset links, or copies, is removed when
-the run ends, whether it finishes, fails or is interrupted with Ctrl+C. 2.0.0
-left it in the system temp directory. Files that experiment code wrote there go
-with it. The run's `metadata.json` is now also written to `--out_dir`, so
-`python -m autodiscovery.report <out_dir>` still has the run's name and datasets.
-
-### Fixed: `--datalib_dir` store keys on Windows
-
-For `python -m autodiscovery.run --backend modal`, a `--datalib_dir` maps to its
-store key with forward slashes. On Windows the key was built with backslashes.
+the run ends. 2.0.0 left it in the system temp directory. Files that experiment
+code wrote there go with it.
 
 ## 2.0.0
 

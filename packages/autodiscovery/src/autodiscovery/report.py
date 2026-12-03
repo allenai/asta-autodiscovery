@@ -97,13 +97,11 @@ def _load_args(out_dir: str) -> dict:
     return {}
 
 
-def _load_metadata(run_args: dict, out_dir: str) -> dict:
-    # The CLI keeps a copy beside the results: the one it ran from was in its
-    # working directory, which it deletes when the run ends.
-    for meta_path in (run_args.get("dataset_metadata", ""), os.path.join(out_dir, "metadata.json")):
-        if meta_path and os.path.exists(meta_path):
-            with open(meta_path, encoding="utf-8") as f:
-                return json.load(f)
+def _load_metadata(run_args: dict) -> dict:
+    meta_path = run_args.get("dataset_metadata", "")
+    if meta_path and os.path.exists(meta_path):
+        with open(meta_path) as f:
+            return json.load(f)
     return {}
 
 
@@ -296,7 +294,7 @@ def generate_report(out_dir: str, status: str = "SUCCEEDED") -> str:
     raw_nodes = _load_nodes(out_dir, prefer_aggregate=status == "SUCCEEDED")
     raw_rich_outputs = _load_rich_outputs(out_dir)
     run_args = _load_args(out_dir)
-    metadata = _load_metadata(run_args, out_dir)
+    metadata = _load_metadata(run_args)
 
     report_dir = os.path.join(out_dir, "report")
     figures_dir = os.path.join(report_dir, "figures")

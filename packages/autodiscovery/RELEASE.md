@@ -28,7 +28,7 @@ Full notes: [CHANGELOG](https://github.com/allenai/asta-autodiscovery/blob/main/
 
 ## Installation
 
-Requires Python 3.12 or newer, on macOS, Linux or Windows.
+Requires Python 3.13 or newer, on macOS, Linux or Windows.
 
 ```sh
 pip install asta-autodiscovery
@@ -74,11 +74,6 @@ new findings by itself.
 | `--domain` | Research domain (e.g. `Genomics`). |
 | `--intent` | High-level exploration guidance for the agent. |
 | `--dataset_description` | Per-dataset description; repeat once per dataset, in order. |
-
-`--description`, `--intent` and `--dataset_description` also take `@path` to read the
-text from a UTF-8 file, which avoids quoting long text on the command line
-(Windows PowerShell drops double quotes inside an argument). Text that itself starts
-with `@` is written `@@...`.
 | `--exploration_weight` | Higher = broader exploration (default `2.0`). |
 | `--surprisal_width` | Surprise threshold; lower = more sensitive (default `0.2`). |
 

@@ -77,9 +77,8 @@ if __name__ == "__main__":
 _WINDOWS = os.name == "nt"
 
 # Experiment code installs a package by running this command (a JSON list) with
-# the package name appended. Cells read it from the environment rather than
-# calling the install-package script, so no shell parses the package name:
-# cmd.exe would treat the ">" in "scikit-learn>=1.3" as a redirection.
+# the package name appended. It is run without a shell, so it works on Windows,
+# where the install-package shell script cannot.
 INSTALL_COMMAND_ENV = "CODE_EXECUTION_INSTALL_COMMAND"
 
 # Records what a sandbox venv was built with, so a venv shared by several
@@ -131,27 +130,14 @@ def _run(command: list[str]) -> None:
         )
 
 
-_INSTALL_PACKAGE_CMD = (
-    '@python -c "import json, os, subprocess, sys; '
-    f"sys.exit(subprocess.call(json.loads(os.environ['{INSTALL_COMMAND_ENV}']) + sys.argv[1:]))\" %*\n"
-)
-
-
 def _write_install_script(script_dir: str, install: list[str], target: str) -> None:
-    """Write the ``install-package`` command, which installs a package for one cell.
+    """Write the ``install-package`` shell script, which installs a package for one cell.
 
     It runs ``install`` (see :func:`_pip_install`) with ``--target``, so packages
-    go into a per-cell directory. On Windows it is a batch file,
-    ``install-package.cmd``, which runs the command in ``INSTALL_COMMAND_ENV``
-    with the sandbox's ``python``, first on the cell's PATH. Taking the paths
-    from the environment keeps the file ASCII: cmd.exe reads a batch file in the
-    OEM code page, so a path under a profile directory with a
-    non-ASCII name would not survive being written into it.
+    go into a per-cell directory. Experiment code is told to use the command in
+    ``INSTALL_COMMAND_ENV`` instead, which needs no shell and so also works on
+    Windows; the script stays for code that calls it by name.
     """
-    if _WINDOWS:
-        with open(os.path.join(script_dir, "install-package.cmd"), "w", encoding="ascii") as f:
-            f.write(_INSTALL_PACKAGE_CMD)
-        return
     command = " ".join(f'"{part}"' for part in install)
     script_path = os.path.join(script_dir, "install-package")
     with open(script_path, "w") as f:
@@ -304,7 +290,8 @@ class ProcessIPythonBackend:
             script_dir = os.path.join(cell_tmp, "bin")
             os.makedirs(script_dir, exist_ok=True)
             install = _pip_install(self._uv, Path(python_bin))
-            _write_install_script(script_dir, install, cell_install_dir)
+            if not _WINDOWS:
+                _write_install_script(script_dir, install, cell_install_dir)
             child_env[INSTALL_COMMAND_ENV] = json.dumps(
                 [*install, "--target", cell_install_dir, "--quiet"]
             )

@@ -72,11 +72,10 @@ def test_pip_install_does_not_affect_subsequent_cells(tmp_path: Path) -> None:
         sandbox_venv_path=str(tmp_path / "sandbox_venv"),
         packages=[],
     )
-    # Install a small package in one cell via the install-package script
+    # Install a small package in one cell with the command cells are given
     result = backend.run_cell(
-        "import shutil\n"
-        "import subprocess\n"
-        "subprocess.check_call([shutil.which('install-package'), 'six'])\n"
+        "import json, os, subprocess\n"
+        "subprocess.check_call([*json.loads(os.environ['CODE_EXECUTION_INSTALL_COMMAND']), 'six'])\n"
         "import six\n"
         "print(six.__version__)"
     )
@@ -134,22 +133,6 @@ def test_venv_layout_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
     assert process_backend._venv_python(venv) == venv / "bin" / "python"
 
 
-def test_install_script_on_windows_is_a_batch_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(process_backend, "_WINDOWS", True)
-    install = process_backend._pip_install(None, Path(r"C:\venv\Scripts\python.exe"))
-    process_backend._write_install_script(str(tmp_path), install, r"C:\cell\lib")
-    (script,) = tmp_path.iterdir()
-    assert script.name == "install-package.cmd"
-    # No path is written into the file: cmd.exe reads it in the OEM code page,
-    # which would mangle a non-ASCII profile directory.
-    text = script.read_text(encoding="ascii")
-    assert "venv" not in text and "cell" not in text
-    assert process_backend.INSTALL_COMMAND_ENV in text
-    assert text.startswith("@python -c ") and text.endswith(" %*\n")
-
-
 def test_find_uv_falls_back_to_the_uv_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -171,9 +154,8 @@ def test_works_without_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(process_backend, "_find_uv", lambda: None)
     backend = ProcessIPythonBackend(sandbox_venv_path=str(tmp_path / "venv"), packages=[])
     result = backend.run_cell(
-        "import shutil\n"
-        "import subprocess\n"
-        "subprocess.check_call([shutil.which('install-package'), 'six'])\n"
+        "import json, os, subprocess\n"
+        "subprocess.check_call([*json.loads(os.environ['CODE_EXECUTION_INSTALL_COMMAND']), 'six'])\n"
         "import six\n"
         "print('six', six.__version__)"
     )

@@ -136,9 +136,8 @@ if "hardlink" in _refuse:
     os.link = _refused
 """
 
-# A prompt with double quotes, which Windows PowerShell 5.1 drops from an
-# argument, and so the reason text flags take @file.
-INTENT = 'Focus on "dose-response" effects'
+# Not ASCII, and not in cp1252 either.
+INTENT = "Focus on dose-response effects (χ² ≥ 3.84)"
 
 
 def _install_snippet(messages: list[dict]) -> str:
@@ -311,24 +310,20 @@ def test_cli_runs_experiments_end_to_end(
     data = tmp_path / "data" / "plants.csv"
     data.parent.mkdir()
     data.write_text(PLANTS, encoding="ascii")
-    # With a byte-order mark, as Windows editors and PowerShell 5.1 write UTF-8.
-    intent = tmp_path / "intent.md"
-    intent.write_text(INTENT, encoding="utf-8-sig")
 
     exit_code, log, out_dir = _run_cli(
         tmp_path,
         stub_model,
-        [*SERIAL, "--backend", backend, "--intent", f"@{intent}", str(data)],
+        [*SERIAL, "--backend", backend, "--intent", INTENT, str(data)],
         refuse_links,
     )
 
     assert exit_code == 0, log[-4000:]
-    # The startup check's cell is not logged; each experiment's code is.
     assert log.count("Success: True") >= 2, log[-4000:]
     assert "datasets in the working directory: ['plants.csv']" in log
     # The cell read the data through whichever link the machine allowed.
     assert f"dataset is a symlink: {not refuse_links}" in log, log[-4000:]
-    assert ("it was copied there instead" in log) == ("hardlink" in refuse_links)
+    assert ("copying it there instead" in log) == ("hardlink" in refuse_links)
     if backend == "process":
         # The cell installed a package with the install-package command and imported it.
         assert re.search(r"six 1\.", log), log[-4000:]
@@ -336,8 +331,6 @@ def test_cli_runs_experiments_end_to_end(
     assert json.loads((out_dir / "args.json").read_text(encoding="utf-8"))["user_query"] == INTENT
     results = (out_dir / "mcts_nodes.csv").read_text(encoding="utf-8")
     assert "χ²" in results
-    # The report can be rebuilt later: the metadata outlives the working directory.
-    assert json.loads((out_dir / "metadata.json").read_text(encoding="utf-8"))["name"] == "Plants"
 
 
 @pytest.mark.parametrize(
@@ -397,8 +390,8 @@ def test_cli_takes_a_directory_and_awkward_file_names(
     assert exit_code == 0, log[-4000:]
     assert log.count("Success: True") >= 2, log[-4000:]
     assert "'field trial/a.csv', 'field trial/sub/b.csv'" in log
-    # Without symlinks the directory is rebuilt from hard links, not copied.
-    assert "it was copied there instead" not in log
+    # A directory cannot be hard-linked: without symlinks it is copied.
+    assert ("copying it there instead" in log) == bool(refuse_links)
     assert (out_dir / "mcts_nodes.csv").exists()
 
 

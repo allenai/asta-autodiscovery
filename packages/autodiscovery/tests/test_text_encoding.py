@@ -47,16 +47,3 @@ def test_results_csv_is_utf8(tmp_path: Path) -> None:
         "autodiscovery.nodes_to_csv",
     )
     assert "χ² ≥ 3.84 → association" in out.read_text(encoding="utf-8")
-
-
-def test_dataset_headers_are_read_as_utf8(tmp_path: Path) -> None:
-    dataset = tmp_path / "d.csv"
-    dataset.write_text("province,état\nÉquateur,1\n", encoding="utf-8")
-    _run_strict(
-        f"""
-        from pathlib import Path
-        from autodiscovery.easy import _sniff_columns
-        assert [c["name"] for c in _sniff_columns(Path({str(dataset)!r}))] == ["province", "état"]
-        """,
-        "autodiscovery.easy",
-    )

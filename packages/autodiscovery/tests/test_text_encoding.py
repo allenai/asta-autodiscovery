@@ -9,6 +9,7 @@ any platform, so these tests catch a regression without Windows.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -60,3 +61,20 @@ def test_dataset_headers_are_read_as_utf8(tmp_path: Path) -> None:
         """,
         "autodiscovery.easy",
     )
+
+
+def test_printing_survives_a_console_that_cannot_encode_the_text() -> None:
+    """Redirected output on Windows is cp1252; a strict ASCII stream stands in for it here."""
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from autodiscovery.easy import cli_main\n"
+            "try:\n    cli_main(['--help'])\nexcept SystemExit:\n    pass\n"
+            "print('\\u03c7\\u00b2 \\u2265 3.84')\n",
+        ],
+        env={**os.environ, "PYTHONIOENCODING": "ascii:strict", "PYTHONUTF8": "0"},
+        capture_output=True,
+    )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")
+    assert b"\\u03c7" in done.stdout

@@ -6,6 +6,8 @@ the search went on spending its budget. The check makes it fail the run at once.
 
 from __future__ import annotations
 
+import re
+from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
@@ -44,3 +46,9 @@ def test_fails_with_the_cell_error(
     monkeypatch.setattr(agents, "build_host_backend", lambda *_: backend)
     with pytest.raises(CodeExecutionUnavailableError, match=message):
         check_code_execution("process", str(tmp_path), timeout=120)
+
+
+def test_the_cli_installs_seaborn_for_the_local_backend() -> None:
+    """The local backend runs cells in the CLI's own environment, and models import seaborn."""
+    declared = {re.match(r"[\w.-]+", r).group() for r in requires("asta-autodiscovery") or []}
+    assert "seaborn" in declared

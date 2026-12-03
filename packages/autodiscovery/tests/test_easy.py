@@ -77,7 +77,40 @@ def test_text_flags_read_a_file_given_as_at_path(tmp_path, monkeypatch):
     )
 
     (engine_args,) = captured
-    assert engine_args.user_query == 'Focus on "dose-response" effects, χ² welcome\n'
+    # The line break that ends the file is not part of the text.
+    assert engine_args.user_query == 'Focus on "dose-response" effects, χ² welcome'
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_at_file_may_be_what_windows_powershell_writes(tmp_path, encoding):
+    """PowerShell 5.1 writes UTF-16 with `>` and Out-File, and a BOM with -Encoding UTF8."""
+    path = tmp_path / "intent.md"
+    path.write_text("χ² ≥ 3.84\r\n", encoding=encoding)
+    assert easy._text_or_file(f"@{path}") == "χ² ≥ 3.84"
+
+
+def test_at_file_that_is_not_text_is_a_flag_error(tmp_path, capsys):
+    path = tmp_path / "intent.md"
+    path.write_bytes("café".encode("cp1252"))
+    with pytest.raises(SystemExit):
+        easy.cli_main(["--intent", f"@{path}", "--out_dir", "o", "d.csv"])
+    assert "is not UTF-8 text" in capsys.readouterr().err
+
+
+def test_text_that_starts_with_at_is_written_with_two():
+    assert easy._text_or_file("@@alice collected this") == "@alice collected this"
+    assert easy._text_or_file("plain") == "plain"
+
+
+def test_a_read_only_file_in_the_working_directory_is_still_removed(tmp_path):
+    """Windows will not delete a read-only file until the attribute is cleared."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    written = work_dir / "written-by-a-cell.txt"
+    written.write_text("x")
+    written.chmod(0o444)
+    easy._remove_work_dir(str(work_dir), str(tmp_path))
+    assert not work_dir.exists()
 
 
 def test_a_missing_at_file_is_a_flag_error(tmp_path, capsys):

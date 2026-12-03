@@ -21,10 +21,12 @@ next to the copies, and invokes the engine.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from importlib.metadata import version
@@ -87,7 +89,10 @@ def _build_metadata(
                 if child.is_file() and not any(
                     p.startswith(".") for p in child.relative_to(path).parts
                 ):
-                    rel = str(Path(path.name) / child.relative_to(path))
+                    # Forward slashes on every platform: the name goes into the
+                    # prompt, and a model that copies "data\\x.csv" into a plain
+                    # string literal has written an escape sequence.
+                    rel = (Path(path.name) / child.relative_to(path)).as_posix()
                     entry: dict = {
                         "name": rel,
                         "description": desc if first else "",
@@ -124,14 +129,31 @@ def _text_or_file(value: str) -> str:
     """Return ``value``, or the contents of the file it names when it starts with ``@``.
 
     Long or quoted text is easier to pass from a file: Windows PowerShell 5.1, for
-    one, drops double quotes inside an argument to a native program.
+    one, drops double quotes inside an argument to a native program. Text that
+    itself starts with ``@`` is written with a second one: ``@@alice`` is the
+    text ``@alice``.
+
+    The file is UTF-8, or UTF-16 with a byte-order mark, which is what ``>`` and
+    ``Out-File`` write in Windows PowerShell 5.1. The line break that ends the
+    file is not part of the text.
     """
+    if value.startswith("@@"):
+        return value[1:]
     if not value.startswith("@"):
         return value
     path = Path(value[1:])
     if not path.is_file():
-        raise argparse.ArgumentTypeError(f"no such file: {path}")
-    return path.read_text(encoding="utf-8-sig")
+        raise argparse.ArgumentTypeError(
+            f"no such file: {path} (for text that starts with @, write @@)"
+        )
+    data = path.read_bytes()
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    try:
+        return data.decode(encoding).rstrip("\r\n")
+    except UnicodeDecodeError:
+        raise argparse.ArgumentTypeError(
+            f"{path} is not UTF-8 text; save it as UTF-8 and try again"
+        ) from None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -293,6 +315,7 @@ def cli_main(argv: list[str] | None = None) -> None:
     # where the platform allows no link.
     from autodiscovery.agents import CodeExecutionUnavailableError
 
+    start_dir = os.getcwd()
     work_dir = tempfile.mkdtemp(prefix="autodiscovery_work_")
     try:
         _run_in_work_dir(args, dataset_paths, work_dir)
@@ -301,7 +324,31 @@ def cli_main(argv: list[str] | None = None) -> None:
     finally:
         # The engine leaves deleting work_dir to its caller. It holds links to
         # the data, or copies of it, and nothing in it outlives the run.
-        shutil.rmtree(work_dir, ignore_errors=True)
+        _remove_work_dir(work_dir, start_dir)
+
+
+def _remove_work_dir(work_dir: str, start_dir: str) -> None:
+    """Delete the working directory, and say so if anything in it could not be deleted."""
+    # The local backend changes this process's directory while a cell runs, and
+    # cells on several threads can leave it inside work_dir. Windows will not
+    # delete a process's current directory.
+    os.chdir(start_dir)
+
+    def make_writable_and_retry(function, path, _exc):
+        # Windows will not delete a read-only file, such as one a cell wrote
+        # that way. Never a hard link: that would change the user's own file.
+        with contextlib.suppress(OSError):
+            if os.path.islink(path) or os.stat(path).st_nlink > 1:
+                return
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+
+    shutil.rmtree(work_dir, onexc=make_writable_and_retry)
+    if os.path.exists(work_dir):
+        print(
+            f"Could not delete the working directory {work_dir}, which may hold "
+            "copies of the data. Please delete it."
+        )
 
 
 def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_dir: str) -> None:
@@ -321,8 +368,14 @@ def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_d
         work_dir=work_dir,
     )
     metadata_path = os.path.join(work_dir, "metadata.json")
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+    # A second copy beside the results, which outlives the working directory:
+    # `python -m autodiscovery.report <out_dir>` reads the run's name,
+    # description and datasets from it.
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for path in (metadata_path, os.path.join(out_dir, "metadata.json")):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
 
     print(f"Metadata written to {metadata_path}")
     print(f"Working directory: {work_dir}")

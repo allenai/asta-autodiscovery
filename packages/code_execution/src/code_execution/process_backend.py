@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,17 @@ if __name__ == "__main__":
 
 _WINDOWS = os.name == "nt"
 
+# Experiment code installs a package by running this command (a JSON list) with
+# the package name appended. Cells read it from the environment rather than
+# calling the install-package script, so no shell parses the package name:
+# cmd.exe would treat the ">" in "scikit-learn>=1.3" as a redirection.
+INSTALL_COMMAND_ENV = "CODE_EXECUTION_INSTALL_COMMAND"
+
+# Records what a sandbox venv was built with, so a venv shared by several
+# backends is built once.
+_SANDBOX_MARKER = ".code-execution-sandbox.json"
+_SANDBOX_LOCK = threading.Lock()
+
 
 def _find_uv() -> str | None:
     """Return the path to ``uv`` if it is installed, else None.
@@ -109,7 +121,9 @@ def _pip_install(uv: str | None, python_bin: Path) -> list[str]:
 
 def _run(command: list[str]) -> None:
     """Run a setup command; on failure, raise with the command's own error output."""
-    proc = subprocess.run(command, capture_output=True, text=True)
+    # errors="replace": the output is in whatever encoding the tool chose, and a
+    # byte the locale codec rejects must not hide the real failure.
+    proc = subprocess.run(command, capture_output=True, text=True, errors="replace")
     if proc.returncode != 0:
         output = (proc.stderr or proc.stdout).strip()
         raise RuntimeError(
@@ -117,18 +131,28 @@ def _run(command: list[str]) -> None:
         )
 
 
+_INSTALL_PACKAGE_CMD = (
+    '@python -c "import json, os, subprocess, sys; '
+    f"sys.exit(subprocess.call(json.loads(os.environ['{INSTALL_COMMAND_ENV}']) + sys.argv[1:]))\" %*\n"
+)
+
+
 def _write_install_script(script_dir: str, install: list[str], target: str) -> None:
-    """Write the ``install-package`` command experiment code calls to install a package.
+    """Write the ``install-package`` command, which installs a package for one cell.
 
     It runs ``install`` (see :func:`_pip_install`) with ``--target``, so packages
     go into a per-cell directory. On Windows it is a batch file,
-    ``install-package.cmd``; elsewhere a shell script.
+    ``install-package.cmd``, which runs the command in ``INSTALL_COMMAND_ENV``
+    with the sandbox's ``python``, first on the cell's PATH. Taking the paths
+    from the environment keeps the file ASCII: cmd.exe reads a batch file in the
+    OEM code page, so a path under a profile directory with a
+    non-ASCII name would not survive being written into it.
     """
-    command = " ".join(f'"{part}"' for part in install)
     if _WINDOWS:
-        with open(os.path.join(script_dir, "install-package.cmd"), "w") as f:
-            f.write(f'@{command} --target "{target}" --quiet %*\n')
+        with open(os.path.join(script_dir, "install-package.cmd"), "w", encoding="ascii") as f:
+            f.write(_INSTALL_PACKAGE_CMD)
         return
+    command = " ".join(f'"{part}"' for part in install)
     script_path = os.path.join(script_dir, "install-package")
     with open(script_path, "w") as f:
         f.write(f"""#!/bin/sh
@@ -178,7 +202,11 @@ class ProcessIPythonBackend:
         """Create the base sandbox venv if it doesn't already exist."""
         if self._sandbox_ready and self._sandbox_venv_path is not None:
             return self._sandbox_venv_path
+        # One build at a time: backends on several threads may share a venv.
+        with _SANDBOX_LOCK:
+            return self._build_sandbox()
 
+    def _build_sandbox(self) -> Path:
         uv = _find_uv()
 
         if self._sandbox_venv_path is None:
@@ -187,6 +215,24 @@ class ProcessIPythonBackend:
 
         venv_path = self._sandbox_venv_path
         python_bin = _venv_python(venv_path)
+
+        # Install code_execution package so the sandbox runner can import it.
+        code_exec_pkg = Path(__file__).resolve().parent.parent.parent
+        if (code_exec_pkg / "pyproject.toml").is_file():
+            # Running from local workspace
+            install_spec = ["-e", str(code_exec_pkg)]
+        else:
+            # Running from pip-installed cli
+            version = importlib.metadata.version("asta-code-execution")
+            install_spec = [f"asta-code-execution=={version}"]
+
+        # A venv another backend already built with the same contents is ready.
+        marker = venv_path / _SANDBOX_MARKER
+        built_with = json.dumps({"packages": self._packages, "code_execution": install_spec})
+        if python_bin.exists() and marker.is_file() and marker.read_text() == built_with:
+            self._uv = uv
+            self._sandbox_ready = True
+            return venv_path
 
         if not python_bin.exists():
             if uv:
@@ -200,16 +246,8 @@ class ProcessIPythonBackend:
         if self._packages:
             _run([*install, *self._packages])
 
-        # Install code_execution package so the sandbox runner can import it.
-        code_exec_pkg = Path(__file__).resolve().parent.parent.parent
-        if (code_exec_pkg / "pyproject.toml").is_file():
-            # Running from local workspace
-            install_spec = ["-e", str(code_exec_pkg)]
-        else:
-            # Running from pip-installed cli
-            version = importlib.metadata.version("asta-code-execution")
-            install_spec = [f"asta-code-execution=={version}"]
         _run([*install, *install_spec])
+        marker.write_text(built_with)
 
         self._uv = uv
         self._sandbox_ready = True
@@ -265,8 +303,10 @@ class ProcessIPythonBackend:
             # to install packages into the per-process temp directory.
             script_dir = os.path.join(cell_tmp, "bin")
             os.makedirs(script_dir, exist_ok=True)
-            _write_install_script(
-                script_dir, _pip_install(self._uv, Path(python_bin)), cell_install_dir
+            install = _pip_install(self._uv, Path(python_bin))
+            _write_install_script(script_dir, install, cell_install_dir)
+            child_env[INSTALL_COMMAND_ENV] = json.dumps(
+                [*install, "--target", cell_install_dir, "--quiet"]
             )
 
             child_env["PATH"] = os.pathsep.join(
@@ -280,6 +320,7 @@ class ProcessIPythonBackend:
                     input=json.dumps(payload),
                     capture_output=True,
                     text=True,
+                    errors="replace",
                     timeout=timeout_s,
                     cwd=self._cwd,
                     env=child_env,

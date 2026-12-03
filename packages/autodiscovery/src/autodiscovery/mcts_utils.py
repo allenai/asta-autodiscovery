@@ -330,11 +330,11 @@ def get_nodes(in_fpath_or_json: str | list[dict[str, any]]) -> list[dict[str, an
             mcts_nodes = []
             filenames = glob(os.path.join(in_fpath_or_json, "mcts_node_*.json"))
             for filename in filenames:
-                with open(filename) as f:
+                with open(filename, encoding="utf-8") as f:
                     obj = json.load(f)
                     mcts_nodes.append(obj)
         else:
-            with open(in_fpath_or_json) as f:
+            with open(in_fpath_or_json, encoding="utf-8") as f:
                 mcts_nodes = json.load(f)
     return mcts_nodes
 

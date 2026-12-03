@@ -52,10 +52,16 @@ def read_init_version(path: Path) -> str:
 # The published packages pin each other to the same version, so upgrading one with
 # pip brings the others along instead of keeping an older, mismatched copy.
 SIBLING_PIN = re.compile(r'"(asta-autodiscovery-modal|asta-code-execution)==([^"]+)"')
+# Any requirement on a sibling, pinned or not. A project's own `name = "..."`
+# line is not a requirement.
+SIBLING_REQUIREMENT = re.compile(
+    r'^(?!name\b).*?"((?:asta-autodiscovery-modal|asta-code-execution)(?![\w-])[^"]*)"',
+    re.MULTILINE,
+)
 
 
-def read_sibling_pins(path: Path) -> list[str]:
-    return [version for _, version in SIBLING_PIN.findall(path.read_text())]
+def read_sibling_requirements(path: Path) -> list[str]:
+    return SIBLING_REQUIREMENT.findall(path.read_text())
 
 
 def write_pyproject_version(path: Path, version: str) -> None:
@@ -81,9 +87,12 @@ def check_version_consistency() -> bool:
         v = read_pyproject_version(path)
         if v != source_version:
             mismatches.append((path, v))
-        for pin in read_sibling_pins(path):
-            if pin != source_version:
-                mismatches.append((path, f"pins a sibling package at {pin}"))
+        for requirement in read_sibling_requirements(path):
+            name = requirement.split("=")[0].split(">")[0].split("<")[0].split("~")[0].strip()
+            if requirement != f"{name}=={source_version}":
+                mismatches.append(
+                    (path, f'requires "{requirement}", not "{name}=={source_version}"')
+                )
 
     for path in INIT_FILES:
         v = read_init_version(path)
@@ -125,7 +134,7 @@ def set_version(new_version: str) -> bool:
     print(f"{GREEN}✓ Version updated to {new_version}{NC}")
     print()
     print(f"{YELLOW}Next steps:{NC}")
-    print("  1. Review changes: git diff")
+    print("  1. Update the lockfile, then review changes: uv lock && git diff")
     print(
         f"  2. Commit changes: git add -A && git commit -m 'chore: bump version to {new_version}'"
     )

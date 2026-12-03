@@ -53,13 +53,39 @@ def test_copies_when_no_link_is_possible(
     assert dst.read_text() == dataset.read_text()
 
 
-def test_copies_a_directory_without_symlink_rights(
-    tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch
+def test_hard_links_the_files_of_a_directory_without_symlink_rights(
+    tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(os, "symlink", _refuse)
     dst = tmp_path / "linked"
     link_dataset(str(dataset.parent), str(dst))
+    assert os.path.samefile(dst / "d.csv", dataset)
+    assert "copied" not in capsys.readouterr().out
+
+
+def test_copies_a_directory_when_no_link_is_possible(
+    tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(os, "symlink", _refuse)
+    monkeypatch.setattr(os, "link", _refuse)
+    dst = tmp_path / "linked"
+    link_dataset(str(dataset.parent), str(dst))
     assert (dst / "d.csv").read_text() == dataset.read_text()
+    assert not os.path.samefile(dst / "d.csv", dataset)
+    assert "copied" in capsys.readouterr().out
+
+
+def test_a_read_only_file_is_copied_and_the_copy_is_writable(
+    tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hard link would share the read-only attribute, and Windows could not delete it."""
+    monkeypatch.setattr(os, "symlink", _refuse)
+    dataset.chmod(0o444)
+    dst = tmp_path / "d.csv"
+    link_dataset(str(dataset), str(dst))
+    assert not os.path.samefile(dst, dataset)
+    assert os.access(dst, os.W_OK)
+    assert not os.access(dataset, os.W_OK)
 
 
 def test_an_existing_destination_is_an_error(tmp_path: Path, dataset: Path) -> None:

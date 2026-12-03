@@ -142,10 +142,12 @@ def test_install_script_on_windows_is_a_batch_file(
     process_backend._write_install_script(str(tmp_path), install, r"C:\cell\lib")
     (script,) = tmp_path.iterdir()
     assert script.name == "install-package.cmd"
-    assert script.read_text() == (
-        '@"C:\\venv\\Scripts\\python.exe" "-m" "pip" "install" "--disable-pip-version-check"'
-        ' --target "C:\\cell\\lib" --quiet %*\n'
-    )
+    # No path is written into the file: cmd.exe reads it in the OEM code page,
+    # which would mangle a non-ASCII profile directory.
+    text = script.read_text(encoding="ascii")
+    assert "venv" not in text and "cell" not in text
+    assert process_backend.INSTALL_COMMAND_ENV in text
+    assert text.startswith("@python -c ") and text.endswith(" %*\n")
 
 
 def test_find_uv_falls_back_to_the_uv_variable(

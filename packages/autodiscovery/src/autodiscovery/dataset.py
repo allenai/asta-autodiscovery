@@ -1,18 +1,19 @@
 import json
 import os
 import shutil
+import stat
 
 from autodiscovery.datalib import describe as describe_datalib
 from autodiscovery.utils import fetch_from_s3
 
 
 def load_blade_metadata(info_path: str) -> dict:
-    with open(info_path) as file:
+    with open(info_path, encoding="utf-8") as file:
         return json.load(file)
 
 
 def load_info_metadata(info_path: str) -> dict:
-    with open(info_path) as file:
+    with open(info_path, encoding="utf-8") as file:
         return json.load(file)
 
 
@@ -57,7 +58,7 @@ def get_blade_description(info_path: str) -> str:
 
 
 def load_ai2_metadata(info_path: str) -> dict:
-    with open(info_path) as file:
+    with open(info_path, encoding="utf-8") as file:
         return json.load(file)
 
 
@@ -97,7 +98,7 @@ def get_ai2_description(ai2_metadata_path: str) -> str:
 
 
 def load_dataset_metadata(dataset_metadata_path: str, dataset_metadata_key: str = None) -> dict:
-    with open(dataset_metadata_path) as file:
+    with open(dataset_metadata_path, encoding="utf-8") as file:
         dataset_metadata = json.load(file)
     if dataset_metadata_key is not None:
         dataset_metadata = dataset_metadata[dataset_metadata_key]
@@ -179,13 +180,35 @@ def resolve_local_dataset_source(dataset_fpath: str) -> str:
     return abs_src
 
 
+def _hard_link_or_copy(src: str, dst: str) -> None:
+    """Hard-link the file ``src`` at ``dst``, or copy it where that is not possible.
+
+    A read-only file is copied, and the copy made writable. A hard link shares
+    the read-only attribute, and Windows will not delete a read-only file, so
+    the working directory could not be removed afterwards without changing the
+    attribute on the user's own file.
+    """
+    if os.access(src, os.W_OK):
+        try:
+            os.link(src, dst)
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+    os.chmod(dst, os.stat(dst).st_mode | stat.S_IWRITE)
+
+
 def link_dataset(src: str, dst: str) -> None:
     """Make the dataset at ``src`` reachable at ``dst`` in a run's working directory.
 
     A symlink first, so nothing is copied. Windows refuses symlinks without
-    Developer Mode or an administrator token, so fall back to a hard link (a
-    file on the same volume), and copy as a last resort. A copy lives only as
-    long as the working directory, which the CLI deletes when the run ends.
+    Developer Mode or an administrator token, so fall back to hard links: one for
+    a file, and for a directory a new tree with a hard link per file. A hard link
+    needs the same volume; a file that cannot be linked is copied. Copies live
+    only as long as the working directory, which the CLI deletes when the run
+    ends.
     """
     is_dir = os.path.isdir(src)
     try:
@@ -195,19 +218,24 @@ def link_dataset(src: str, dst: str) -> None:
         raise
     except OSError:
         pass
-    if not is_dir:
-        try:
-            os.link(src, dst)
-            return
-        except FileExistsError:
-            raise
-        except OSError:
-            pass
-    print(f"Could not link {src} into the working directory; copying it there instead.")
     if is_dir:
-        shutil.copytree(src, dst)
+        shutil.copytree(src, dst, copy_function=_hard_link_or_copy)
     else:
-        shutil.copy2(src, dst)
+        _hard_link_or_copy(src, dst)
+    if not _is_linked(src, dst):
+        print(f"Could not link {src} into the working directory; it was copied there instead.")
+
+
+def _is_linked(src: str, dst: str) -> bool:
+    """Return whether ``dst`` shares its storage with ``src`` (every file, for a directory)."""
+    if not os.path.isdir(src):
+        return os.path.samefile(src, dst)
+    for root, _, files in os.walk(src):
+        for name in files:
+            path = os.path.join(root, name)
+            if not os.path.samefile(path, os.path.join(dst, os.path.relpath(path, src))):
+                return False
+    return True
 
 
 def get_datasets_fpaths(dataset_metadata: str, is_blade=False) -> (list, str):
@@ -217,7 +245,7 @@ def get_datasets_fpaths(dataset_metadata: str, is_blade=False) -> (list, str):
         # Download the metadata and get the local path
         _dataset_metadata = fetch_from_s3([dataset_metadata])[0]
     # Read the json, loop through "datasets" key, then extract dataset path from "name" key
-    with open(_dataset_metadata) as file:
+    with open(_dataset_metadata, encoding="utf-8") as file:
         obj = json.load(file)
     # Get the dataset paths
     datasets = []

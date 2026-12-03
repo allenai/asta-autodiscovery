@@ -3,6 +3,8 @@ import concurrent.futures
 import copy
 import json
 import os
+import tempfile
+import threading
 from typing import Any
 
 import autogen.agentchat.contrib.capabilities.transforms as transforms
@@ -428,12 +430,35 @@ def build_host_backend(backend: str, work_dir: str) -> _IPythonBackendAdapter:
     if backend == "process":
         from code_execution import ProcessIPythonBackend
 
-        return _IPythonBackendAdapter(ProcessIPythonBackend(cwd=work_dir))
+        return _IPythonBackendAdapter(
+            ProcessIPythonBackend(cwd=work_dir, sandbox_venv_path=_process_sandbox_venv())
+        )
     if backend == "local":
         from code_execution import LocalIPythonBackend
 
         return _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True)
     raise ValueError(f"unknown code execution backend: {backend!r}")
+
+
+_sandbox_venv_dir: tempfile.TemporaryDirectory[str] | None = None
+_sandbox_venv_lock = threading.Lock()
+
+
+def _process_sandbox_venv() -> str:
+    """Return the directory of the one sandbox venv this process's backends share.
+
+    A run makes a backend for its startup check and one per worker thread per
+    batch. Each building its own venv meant installing numpy, pandas, scipy and
+    the rest again every time, which without uv is minutes of pip per build.
+    The directory is deleted when the process exits.
+    """
+    global _sandbox_venv_dir
+    with _sandbox_venv_lock:
+        if _sandbox_venv_dir is None:
+            _sandbox_venv_dir = tempfile.TemporaryDirectory(
+                prefix="process_sandbox_", ignore_cleanup_errors=True
+            )
+        return _sandbox_venv_dir.name
 
 
 class CodeExecutionUnavailableError(RuntimeError):
@@ -476,7 +501,12 @@ def check_code_execution(
         )
         raise CodeExecutionUnavailableError(f"{hint}. A trivial cell failed:\n{detail}")
     lines = result.stdout.strip().splitlines()
-    missing = json.loads(lines[-1]) if lines else sorted(dataset_names)
+    try:
+        missing = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise CodeExecutionUnavailableError(
+            f"{hint}. A trivial cell printed this instead of its result:\n{result.stdout}"
+        ) from None
     if missing:
         raise CodeExecutionUnavailableError(
             f"{hint}: these datasets are not in the working directory {work_dir}: "
@@ -705,14 +735,16 @@ def get_agents(
     )
 
     if backend == "process":
-        # The process backend places an `install-package` script on PATH
-        # that installs into a per-cell temp directory via uv. shutil.which
-        # finds it on Windows too, where it is install-package.cmd.
-        install_snippet = """\nimport shutil
+        # The process backend gives each cell a command that installs into a
+        # per-cell temp directory. It is a JSON list in the environment, run
+        # without a shell, so a requirement such as "scikit-learn>=1.3" reaches
+        # the installer intact on Windows too.
+        install_snippet = """\nimport json
+import os
 import subprocess
 
 def install(package):
-    subprocess.check_call([shutil.which("install-package"), package])\n\n\n"""
+    subprocess.check_call([*json.loads(os.environ["CODE_EXECUTION_INSTALL_COMMAND"]), package])\n\n\n"""
     else:
         install_snippet = """\nimport subprocess
 import sys

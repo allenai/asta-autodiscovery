@@ -406,13 +406,7 @@ def check_experiment_limits(
         ... except InsufficientCreditsError as e:
         ...     print(f"No credits: {e.message}")
     """
-    # Validation 1: Check n_experiments > 0
-    if n_experiments <= 0:
-        raise InvalidExperimentCountError(requested=n_experiments)
-
-    # Validation 2: Check n_experiments <= DEFAULT_EXPERIMENT_LIMIT
-    if n_experiments > DEFAULT_EXPERIMENT_LIMIT:
-        raise ExperimentLimitExceededError(requested=n_experiments, limit=DEFAULT_EXPERIMENT_LIMIT)
+    validate_experiment_count(n_experiments)
 
     # Validation 3: Check sufficient credits
     if not credits_enabled():
@@ -424,3 +418,14 @@ def check_experiment_limits(
         raise InsufficientCreditsError(requested=n_experiments, available=credits.available)
 
     return credits
+
+
+def validate_experiment_count(n_experiments: int) -> None:
+    """Validate the per-run experiment count, independent of any credits backend."""
+    # Validation 1: Check n_experiments > 0
+    if n_experiments <= 0:
+        raise InvalidExperimentCountError(requested=n_experiments)
+
+    # Validation 2: Check n_experiments <= DEFAULT_EXPERIMENT_LIMIT
+    if n_experiments > DEFAULT_EXPERIMENT_LIMIT:
+        raise ExperimentLimitExceededError(requested=n_experiments, limit=DEFAULT_EXPERIMENT_LIMIT)

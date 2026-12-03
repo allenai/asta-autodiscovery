@@ -19,9 +19,10 @@ from utils.credits import (
     ExperimentLimitExceededError,
     InsufficientCreditsError,
     InvalidExperimentCountError,
-    check_experiment_limits,
     get_job_stats,
+    validate_experiment_count,
 )
+from utils.credits_backend import CreditsBackendError, get_credits_backend, settle_run
 from utils.experiments import ExperimentTree
 from werkzeug.exceptions import BadRequest
 
@@ -1034,10 +1035,14 @@ def create() -> Blueprint:
             if not datasets and not datalib_dirs and not global_datalib_dirs:
                 raise BadRequest("Select at least one dataset or data library directory.")
 
-            # Validate experiment count and sufficient credits before submission
-            check_experiment_limits(
-                n_experiments=n_experiments, userid=req.userid, config=manager.config
+            # Validate experiment count, then hold credits with the active backend.
+            validate_experiment_count(n_experiments)
+            credits_backend = get_credits_backend()
+            auth_token = (request.headers.get("Authorization", "") or "").split()[-1:] or [None]
+            reservation = credits_backend.reserve(
+                req.userid, req.runid, n_experiments, auth_token[0], manager.config
             )
+            credits_metadata = reservation.to_metadata() if reservation else {}
 
             # Build job parameters from metadata
             job_params = {
@@ -1061,7 +1066,11 @@ def create() -> Blueprint:
                 if value is not None and value != "":
                     job_params[param] = value
 
-            execution_id = manager.run_job(req.userid, req.runid, **job_params)
+            try:
+                execution_id = manager.run_job(req.userid, req.runid, **job_params)
+            except Exception:
+                credits_backend.release(credits_metadata, reason="autodiscovery submit failed")
+                raise
 
             # Record the origin the run was submitted from (e.g., localhost vs production)
             origin_url = request.headers.get("Origin")
@@ -1075,6 +1084,7 @@ def create() -> Blueprint:
                     "status": "RUNNING",
                     "status_checked_at": datetime.now(UTC).isoformat(),
                     "origin_url": origin_url,
+                    "credits": credits_metadata or None,
                 },
             )
 
@@ -1102,6 +1112,11 @@ def create() -> Blueprint:
             return jsonify(
                 {"error": e.message, "requested": e.requested, "available": e.available}
             ), 402  # Payment Required
+
+        except CreditsBackendError as e:
+            # Fail closed: never start a run the credits backend could not bill.
+            current_app.logger.error(f"Credits backend unavailable on submit: {e}")
+            return jsonify({"error": "Credits service unavailable; try again shortly"}), 503
 
         except BadRequest as e:
             return jsonify({"error": e.description}), 400
@@ -1308,6 +1323,7 @@ def create() -> Blueprint:
                     "status_checked_at": datetime.now(UTC).isoformat(),
                 },
             )
+            settle_run(req.userid, req.runid, manager.config)
 
             resp = CancelRunResponseModel(message="Run cancelled successfully")
             return jsonify(resp.model_dump()), 200

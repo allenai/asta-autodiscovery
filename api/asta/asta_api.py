@@ -175,7 +175,7 @@ def create() -> Blueprint:
                 prefix=thread_id,
                 filename="manifest.json",
                 content=manifest.model_dump(),
-                artifact_type="manifest",
+                artifact_type="analysis_context",
                 is_user_upload=True,
             )
         except Exception as e:

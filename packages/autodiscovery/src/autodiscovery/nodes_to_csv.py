@@ -73,7 +73,9 @@ def nodes_to_csv(nodes_or_json_path, out_fpath):
         reverse=True,
     )
 
-    with open(out_fpath, "w", newline="") as csv_file:
+    # UTF-8 explicitly: the default on Windows is cp1252, which cannot encode the
+    # symbols model text is full of (χ², ≥, →), so the write failed at the end of a run.
+    with open(out_fpath, "w", newline="", encoding="utf-8") as csv_file:
         fieldnames = [
             "id",
             "success",

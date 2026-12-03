@@ -1,5 +1,7 @@
 target-version = "py314"
 line-length = 100
+# a dataset kept byte for byte as a test fixture: its source/ must stay as it was delivered
+extend-exclude = ["packages/autodiscovery/tests/fixtures"]
 
 [lint]
 select = ["D", "E", "F", "UP", "B", "SIM", "I", "W", "Q", "ASYNC", "T20", "FA"]
@@ -21,3 +23,4 @@ convention = "google"
 "sonar/*.py" = ["T20"]
 "ui/e2e-report/*.py" = ["T20"]
 "packages/autodiscovery/src/autodiscovery/*.py" = ["T20"]
+"packages/autodiscovery/src/autodiscovery/context/*.py" = ["T20"]

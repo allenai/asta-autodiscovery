@@ -26,6 +26,8 @@ import binascii
 import hashlib
 import json
 import os
+import sys
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +52,12 @@ _RICH_OUTPUT_PRIORITY = ("image/svg+xml", "image/png", "image/jpeg", "text/plain
 # out of a run's experiments (ROOT_NODE_FILENAME in autodiscovery_jobs.persistence),
 # and the UI draws a placeholder root in its place.
 _ROOT_NODE_ID = "node_1_0"
+
+# While a run goes on, the page over a dataset built from documents (context/page.py: the workspace's, or an older
+# run's own) is written in full at most this often; it is always written when a run starts (the first report of a
+# process) and when it ends.
+_PAGE_EVERY_S = 60
+_page_written: dict[str, float] = {}  # out_dir -> when this process last wrote its page
 
 
 def _load_nodes(out_dir: str, prefer_aggregate: bool) -> list[dict]:
@@ -322,6 +330,26 @@ def generate_report(out_dir: str, status: str = "SUCCEEDED") -> str:
         )
     index_path = os.path.join(report_dir, "index.html")
     _replace(index_path, VIEWER_HTML.read_bytes())
+    last = _page_written.get(os.path.abspath(out_dir))
+    from autodiscovery.context import page
+
+    # A run built from documents has a page: a run on a dataset of a workspace (WORKSPACE/runs/<slug>, its
+    # .context/dataset.json) the workspace's one page, over every dataset and run there; an older run that keeps its
+    # context (its .context/build.json) its own. It is written when the run starts, after an experiment finishes at
+    # most once a minute (a workspace's page carries every PDF), and when the run ends, so experiments can be watched
+    # as they come.
+    has_page = os.path.isfile(
+        os.path.join(out_dir, ".context", "dataset.json")
+    ) and page.workspace_of(out_dir)
+    has_page = has_page or os.path.isfile(os.path.join(out_dir, ".context", "build.json"))
+    if has_page and (
+        status != "RUNNING" or last is None or time.monotonic() - last >= _PAGE_EVERY_S
+    ):
+        _page_written[os.path.abspath(out_dir)] = time.monotonic()
+        try:
+            page.write(out_dir)
+        except SystemExit as e:  # the context changed since the run was given it: the report stands
+            print(f"warning: {e.code}", file=sys.stderr)
     return index_path
 
 

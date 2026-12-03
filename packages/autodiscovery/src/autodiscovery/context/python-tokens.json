@@ -1,0 +1,444 @@
+{
+ "defaultToken": "",
+ "keywords": [
+  "False",
+  "None",
+  "True",
+  "and",
+  "as",
+  "assert",
+  "async",
+  "await",
+  "break",
+  "class",
+  "continue",
+  "def",
+  "del",
+  "elif",
+  "else",
+  "except",
+  "finally",
+  "for",
+  "from",
+  "global",
+  "if",
+  "import",
+  "in",
+  "is",
+  "lambda",
+  "nonlocal",
+  "not",
+  "or",
+  "pass",
+  "raise",
+  "return",
+  "try",
+  "while",
+  "with",
+  "yield",
+  "match",
+  "case"
+ ],
+ "tokenizer": {
+  "root": [
+   [
+    "#.*$",
+    "comment"
+   ],
+   [
+    "@[A-Za-z_][\\w.]*",
+    "tag"
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])\"\"\"",
+    {
+     "token": "string",
+     "next": "@fstr3d"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?\"\"\"",
+    {
+     "token": "string",
+     "next": "@str3d"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])'''",
+    {
+     "token": "string",
+     "next": "@fstr3s"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?'''",
+    {
+     "token": "string",
+     "next": "@str3s"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])\"",
+    {
+     "token": "string",
+     "next": "@fstr1d"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?\"",
+    {
+     "token": "string",
+     "next": "@str1d"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])'",
+    {
+     "token": "string",
+     "next": "@fstr1s"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?'",
+    {
+     "token": "string",
+     "next": "@str1s"
+    }
+   ],
+   [
+    "[A-Za-z_]\\w*",
+    {
+     "cases": {
+      "@keywords": "keyword",
+      "@default": "identifier"
+     }
+    }
+   ],
+   [
+    "0[xXoObB][\\da-fA-F_]+|\\d[\\d_]*(?:\\.\\d*)?(?:[eE][-+]?\\d+)?[jJ]?|\\.\\d+(?:[eE][-+]?\\d+)?",
+    "number"
+   ],
+   [
+    "[{}()\\[\\]]",
+    "delimiter.bracket"
+   ],
+   [
+    "[^\\s\\w'\\\"#@]+",
+    "delimiter"
+   ],
+   [
+    "\\s+",
+    "white"
+   ]
+  ],
+  "str3d": [
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "\"\"\"",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "fstr3d": [
+   [
+    "\\{\\{|\\}\\}",
+    "string.escape"
+   ],
+   [
+    "\\{",
+    {
+     "token": "delimiter.bracket",
+     "next": "@fexpr"
+    }
+   ],
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "\"\"\"",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"{}]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "str3s": [
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "'''",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "fstr3s": [
+   [
+    "\\{\\{|\\}\\}",
+    "string.escape"
+   ],
+   [
+    "\\{",
+    {
+     "token": "delimiter.bracket",
+     "next": "@fexpr"
+    }
+   ],
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "'''",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"{}]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "str1d": [
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "\"",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "fstr1d": [
+   [
+    "\\{\\{|\\}\\}",
+    "string.escape"
+   ],
+   [
+    "\\{",
+    {
+     "token": "delimiter.bracket",
+     "next": "@fexpr"
+    }
+   ],
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "\"",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"{}]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "str1s": [
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "'",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "fstr1s": [
+   [
+    "\\{\\{|\\}\\}",
+    "string.escape"
+   ],
+   [
+    "\\{",
+    {
+     "token": "delimiter.bracket",
+     "next": "@fexpr"
+    }
+   ],
+   [
+    "\\\\.",
+    "string.escape"
+   ],
+   [
+    "'",
+    {
+     "token": "string",
+     "next": "@pop"
+    }
+   ],
+   [
+    "[^\\\\'\\\"{}]+",
+    "string"
+   ],
+   [
+    ".",
+    "string"
+   ]
+  ],
+  "fexpr": [
+   [
+    "\\}",
+    {
+     "token": "delimiter.bracket",
+     "next": "@pop"
+    }
+   ],
+   [
+    "\\{",
+    {
+     "token": "delimiter.bracket",
+     "next": "@fexpr"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])\"\"\"",
+    {
+     "token": "string",
+     "next": "@fstr3d"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?\"\"\"",
+    {
+     "token": "string",
+     "next": "@str3d"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])'''",
+    {
+     "token": "string",
+     "next": "@fstr3s"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?'''",
+    {
+     "token": "string",
+     "next": "@str3s"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])\"",
+    {
+     "token": "string",
+     "next": "@fstr1d"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?\"",
+    {
+     "token": "string",
+     "next": "@str1d"
+    }
+   ],
+   [
+    "(?:[rR]?[fF]|[fF][rR])'",
+    {
+     "token": "string",
+     "next": "@fstr1s"
+    }
+   ],
+   [
+    "(?:[rRbBuU]|[rR][bB]|[bB][rR])?'",
+    {
+     "token": "string",
+     "next": "@str1s"
+    }
+   ],
+   [
+    "[A-Za-z_]\\w*",
+    {
+     "cases": {
+      "@keywords": "keyword",
+      "@default": "identifier"
+     }
+    }
+   ],
+   [
+    "\\d[\\d_]*(?:\\.\\d*)?",
+    "number"
+   ],
+   [
+    "[()\\[\\]]",
+    "delimiter.bracket"
+   ],
+   [
+    "[^\\s\\w'\\\"{}()\\[\\]]+",
+    "delimiter"
+   ],
+   [
+    "\\s+",
+    "white"
+   ]
+  ]
+ }
+}

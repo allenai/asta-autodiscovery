@@ -49,11 +49,21 @@ def read_init_version(path: Path) -> str:
     return match.group(1)
 
 
+# The published packages pin each other to the same version, so upgrading one with
+# pip brings the others along instead of keeping an older, mismatched copy.
+SIBLING_PIN = re.compile(r'"(asta-autodiscovery-modal|asta-code-execution)==([^"]+)"')
+
+
+def read_sibling_pins(path: Path) -> list[str]:
+    return [version for _, version in SIBLING_PIN.findall(path.read_text())]
+
+
 def write_pyproject_version(path: Path, version: str) -> None:
     content = path.read_text()
     content = re.sub(
         r'^version = "[^"]+"', f'version = "{version}"', content, count=1, flags=re.MULTILINE
     )
+    content = SIBLING_PIN.sub(lambda m: f'"{m.group(1)}=={version}"', content)
     path.write_text(content)
 
 
@@ -71,6 +81,9 @@ def check_version_consistency() -> bool:
         v = read_pyproject_version(path)
         if v != source_version:
             mismatches.append((path, v))
+        for pin in read_sibling_pins(path):
+            if pin != source_version:
+                mismatches.append((path, f"pins a sibling package at {pin}"))
 
     for path in INIT_FILES:
         v = read_init_version(path)

@@ -317,6 +317,26 @@ def test_role_overrides_come_from_flags_or_the_environment(monkeypatch) -> None:
     assert args.vision_model == "openai/gpt-4o-mini"
 
 
+def test_the_generator_follows_the_main_model_unless_set(monkeypatch) -> None:
+    args = engine_args("--model", "openai/gpt-4o")
+    resolve_model_args(args)
+    assert args.generator_model == "openai/gpt-4o"
+
+    args = engine_args("--model", "openai/gpt-4o", "--generator_model", "openai/gpt-4.1")
+    resolve_model_args(args)
+    assert args.generator_model == "openai/gpt-4.1"
+
+    monkeypatch.setenv("AUTODISCOVERY_GENERATOR_MODEL", "openai/gpt-4o-mini")
+    args = engine_args("--model", "openai/gpt-4o")
+    resolve_model_args(args)
+    assert args.generator_model == "openai/gpt-4o-mini"
+
+
+def test_an_unusable_generator_model_fails_before_the_run() -> None:
+    with pytest.raises(ModelError):
+        resolve_model_args(engine_args("--model", "openai/gpt-4o", "--generator_model", "gpt-4o"))
+
+
 def test_an_embedding_model_is_only_needed_for_dedupe() -> None:
     """Chat-only providers (Anthropic) must not be blocked by a role they never use."""
     args = engine_args("--model", "openai/gpt-4o")

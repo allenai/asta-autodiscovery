@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Allen Institute for Artificial Intelligence" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "asta-sandbox[modal-ephemeral]==0.1.3",
     "modal>=1.2.6",

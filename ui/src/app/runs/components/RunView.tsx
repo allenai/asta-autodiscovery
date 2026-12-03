@@ -264,6 +264,15 @@ interface RunViewContentProps {
      * to share with.
      */
     canShare?: boolean;
+    /**
+     * Framed by another page (the standalone report with `?embed=1`): the run panel
+     * starts at half the width, with an X to hide it and an "N experiments" button to
+     * bring it back; an experiment chosen takes its place, at its width, and both can
+     * be dragged at any width that shows the graph; the chosen experiment is posted to the parent window
+     * (`{type: 'autodiscovery:node', exp}`, `exp: null` when its panel closes) and
+     * taken from it (`{type: 'autodiscovery:select', exp}`).
+     */
+    embedded?: boolean;
 }
 
 export function RunViewContent({
@@ -274,6 +283,7 @@ export function RunViewContent({
     handleStop,
     experimentsLabel,
     canShare = false,
+    embedded = false,
 }: RunViewContentProps) {
     const { isRunBookmarksEnabled, checkRunBookmarked, updateRunBookmark } = useRunBookmarks();
     const runsApi = getRunsApi();
@@ -292,7 +302,26 @@ export function RunViewContent({
     const [isForking, setIsForking] = useState(false);
     const [isPreparingDownload, setIsPreparingDownload] = useState(false);
     const isTreeVisible = useMediaQuery('(min-width:1000px)');
-    const isDragEnabled = useMediaQuery('(min-width:1200px)');
+    const isWide = useMediaQuery('(min-width:1200px)');
+    const isDragEnabled = embedded ? isTreeVisible : isWide;
+    const [isRunPanelOpen, setIsRunPanelOpen] = useState(true);
+    // Without the graph (a narrow view) the run panel is the view, so it shows.
+    // Embedded beside the graph there is one panel slot: an experiment chosen takes
+    // the run panel's place, at its width, and closing it gives the place back.
+    const isOneSlot = embedded && isTreeVisible;
+    const showRunPanel = (isRunPanelOpen && !(isOneSlot && selectedExperiment)) || !isTreeVisible;
+    // Embedded: the keyboard follows the run panel as it is hidden and shown again
+    // (to the button that brings it back; to its close button).
+    const runPanelToggleRef = useRef<HTMLButtonElement>(null);
+    const runPanelCloseRef = useRef<HTMLButtonElement>(null);
+    const hasToggledRunPanel = useRef(false);
+    useEffect(() => {
+        if (!hasToggledRunPanel.current) {
+            hasToggledRunPanel.current = true;
+            return;
+        }
+        (isRunPanelOpen ? runPanelCloseRef : runPanelToggleRef).current?.focus();
+    }, [isRunPanelOpen]);
     const showCompactActions = useMediaQuery('(max-width:799px)');
     const { addSuccessToast, addErrorToast } = useToasts();
 
@@ -319,8 +348,15 @@ export function RunViewContent({
         }
     }, [run.id, runsApi, addViewerRun, router, addErrorToast]);
 
-    const [runPanelWidthPx, setRunPanelWidthPx] = usePanelWidthPx('runPanelWidthPx', 700);
-    const [expPanelWidthPx, setExpPanelWidthPx] = usePanelWidthPx('expPanelWidthPx', 500);
+    const [runPanelWidthPx, setRunPanelWidthPx] = usePanelWidthPx(
+        embedded ? 'embeddedRunPanelWidthPx' : 'runPanelWidthPx',
+        embedded ? Math.round(window.innerWidth / 2) : 700
+    );
+    const [expPanelWidthPx, setExpPanelWidthPx] = usePanelWidthPx(
+        embedded ? 'embeddedExpPanelWidthPx' : 'expPanelWidthPx',
+        embedded ? Math.round((window.innerWidth * 2) / 3) : 500
+    );
+    const slotWidthPx = isOneSlot ? runPanelWidthPx : expPanelWidthPx;
     const [isClosingPanel, setIsClosingPanel] = useState(false);
 
     // URL synchronization
@@ -461,6 +497,69 @@ export function RunViewContent({
         }
     }, [expParam, experiments, isLoadingInitialExperiments, selectExperiment]);
 
+    // Embedded: the panel of an experiment the parent asked for flashes once at its
+    // edge, in the accent pink, so the eye finds it (not with reduced motion); and
+    // when a panel closes back to the list, the keyboard returns to its row.
+    const experimentPanelRef = useRef<HTMLDivElement>(null);
+    const shouldFlashPanel = useRef(false);
+    const lastExperimentId = useRef<number | null>(null);
+    useEffect(() => {
+        if (!embedded) return;
+        if (selectedExperiment) {
+            lastExperimentId.current = selectedExperiment.idInRun;
+            if (!shouldFlashPanel.current) return;
+            shouldFlashPanel.current = false;
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            requestAnimationFrame(() =>
+                experimentPanelRef.current?.animate(
+                    [
+                        { boxShadow: 'inset 0 0 0 3px #f0529c' },
+                        { boxShadow: 'inset 0 0 0 3px rgba(240, 82, 156, 0)' },
+                    ],
+                    { duration: 900, easing: 'ease-out' }
+                )
+            );
+        } else if (lastExperimentId.current !== null) {
+            const id = lastExperimentId.current;
+            lastExperimentId.current = null;
+            // (once the list is drawn again) its ID's cell in the table of experiments
+            setTimeout(() => {
+                Array.from(document.querySelectorAll<HTMLElement>('[role="gridcell"]'))
+                    .find((cell) => cell.textContent?.trim() === String(id))
+                    ?.focus();
+            }, 300);
+        }
+    }, [embedded, selectedExperiment]);
+
+    // Embedded: say which experiment is chosen (null once its panel has closed), and
+    // choose the one the parent asks for.
+    const hasPostedExperiment = useRef(false);
+    useEffect(() => {
+        if (!embedded) return;
+        const exp = selectedExperiment?.idInRun ?? null;
+        if (exp === null && !hasPostedExperiment.current) return; // nothing chosen yet
+        hasPostedExperiment.current = exp !== null;
+        window.parent.postMessage({ type: 'autodiscovery:node', exp }, '*');
+    }, [embedded, selectedExperiment]);
+    useEffect(() => {
+        if (!embedded) return;
+        const onMessage = (event: MessageEvent) => {
+            const data = event.data;
+            if (event.source !== window.parent || data?.type !== 'autodiscovery:select') return;
+            if (data.exp == null) {
+                if (selectedExperiment) handleClosePanel();
+                return;
+            }
+            const asked = experiments.find((e) => e.idInRun === Number(data.exp));
+            if (asked && asked.idInRun !== selectedExperiment?.idInRun) {
+                shouldFlashPanel.current = true; // asked for from outside: shown with a flash
+                selectExperiment(asked);
+            }
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+    }, [embedded, experiments, selectedExperiment, selectExperiment, handleClosePanel]);
+
     // Write to URL: Update URL when selection changes
     useEffect(() => {
         if (isUpdatingFromURL.current) return; // BREAK CIRCULAR DEPENDENCY
@@ -488,347 +587,394 @@ export function RunViewContent({
     return (
         <Container>
             <PanelGroup>
+                {isOneSlot && !isRunPanelOpen && !selectedExperiment && (
+                    <RunPanelToggle
+                        ref={runPanelToggleRef}
+                        type="button"
+                        aria-expanded={false}
+                        aria-label="Show experiments"
+                        onClick={() => setIsRunPanelOpen(true)}>
+                        {experiments.length}{' '}
+                        {experiments.length === 1 ? 'experiment' : 'experiments'}
+                    </RunPanelToggle>
+                )}
                 {isTreeVisible && (
-                    <Background>
-                        <ExperimentGraph surprisalWidth={run.metadata?.surprisalWidth} />
+                    <Background
+                        style={
+                            // Embedded, the graph has the room the open panels leave.
+                            embedded
+                                ? {
+                                      left:
+                                          isRunPanelOpen || selectedExperiment
+                                              ? (runPanelWidthPx ?? 700) + 32
+                                              : 0,
+                                  }
+                                : undefined
+                        }>
+                        <ExperimentGraph
+                            surprisalWidth={run.metadata?.surprisalWidth}
+                            embedded={embedded}
+                        />
                     </Background>
                 )}
-                <RunPanel
-                    style={
-                        {
-                            '--run-panel-width': runPanelWidthPx ? `${runPanelWidthPx}px` : '700px',
-                        } as React.CSSProperties
-                    }>
-                    <RunHeader>
-                        <RunHeaderTopRow>
-                            <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
-                                <RunHeaderName>
-                                    {isRunBookmarksEnabled && (
-                                        <BookmarkButton
-                                            size="small"
-                                            aria-label={
-                                                checkRunBookmarked(run.id)
-                                                    ? 'Remove bookmark'
-                                                    : 'Bookmark this session'
-                                            }
-                                            $isBookmarked={checkRunBookmarked(run.id)}
-                                            onClick={() =>
-                                                updateRunBookmark(run.id, {
-                                                    isBookmarked: !checkRunBookmarked(run.id),
-                                                })
-                                            }
-                                            {...mkBookmarkRunBtnAttrs({
-                                                runId: run.id,
-                                                isBookmarked: !checkRunBookmarked(run.id),
-                                            })}>
-                                            {checkRunBookmarked(run.id) ? (
-                                                <BookmarkIcon />
-                                            ) : (
-                                                <BookmarkBorderOutlinedIcon />
-                                            )}
-                                        </BookmarkButton>
-                                    )}
-                                    {run.name}
-                                </RunHeaderName>
-                                {run.parentRunId && (
-                                    <ParentRunInfo>
-                                        Parent:{' '}
-                                        <ParentRunLink
-                                            href={`/runs/${run.parentRunId}`}
-                                            underline="hover">
-                                            {run.parentRunName || run.parentRunId}
-                                        </ParentRunLink>
-                                    </ParentRunInfo>
-                                )}
-                                {error && <Alert severity="error">{error}</Alert>}
-                            </Box>
-                            {isRunBookmarksEnabled && isComplete && (
-                                <RunHeaderActions>
-                                    {showCompactActions ? (
-                                        <>
-                                            <OverflowButton
+                {showRunPanel && (
+                    <RunPanel
+                        style={
+                            {
+                                // Embedded, under the button that shows and hides it.
+                                marginTop: embedded && isTreeVisible ? 16 : undefined,
+                                '--run-panel-width': runPanelWidthPx
+                                    ? `${runPanelWidthPx}px`
+                                    : '700px',
+                            } as React.CSSProperties
+                        }>
+                        {embedded && isTreeVisible && (
+                            <ExperimentActionButton
+                                ref={runPanelCloseRef}
+                                aria-label="Hide experiments"
+                                onClick={() => setIsRunPanelOpen(false)}
+                                style={{ position: 'absolute', top: 24, right: 24, zIndex: 4 }}>
+                                <CloseIcon fontSize="small" />
+                            </ExperimentActionButton>
+                        )}
+                        <RunHeader>
+                            <RunHeaderTopRow>
+                                <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
+                                    <RunHeaderName>
+                                        {isRunBookmarksEnabled && (
+                                            <BookmarkButton
                                                 size="small"
-                                                aria-label="More actions"
-                                                onClick={(e) =>
-                                                    setOverflowAnchorEl(e.currentTarget)
-                                                }>
-                                                <MoreVertIcon />
-                                            </OverflowButton>
-                                            <OverflowMenu
-                                                anchorEl={overflowAnchorEl}
-                                                open={!!overflowAnchorEl}
-                                                onClose={() => setOverflowAnchorEl(null)}>
-                                                {canShare && (
-                                                    <MenuItem
-                                                        onClick={(
-                                                            e: React.MouseEvent<HTMLLIElement>
-                                                        ) => {
-                                                            setOverflowAnchorEl(null);
-                                                            onShareClick(
-                                                                e as unknown as React.MouseEvent<HTMLButtonElement>
-                                                            );
-                                                        }}>
-                                                        <ListItemIcon>
-                                                            <ShareOutlinedIcon fontSize="small" />
-                                                        </ListItemIcon>
-                                                        <ListItemText>Share session</ListItemText>
-                                                    </MenuItem>
+                                                aria-label={
+                                                    checkRunBookmarked(run.id)
+                                                        ? 'Remove bookmark'
+                                                        : 'Bookmark this session'
+                                                }
+                                                $isBookmarked={checkRunBookmarked(run.id)}
+                                                onClick={() =>
+                                                    updateRunBookmark(run.id, {
+                                                        isBookmarked: !checkRunBookmarked(run.id),
+                                                    })
+                                                }
+                                                {...mkBookmarkRunBtnAttrs({
+                                                    runId: run.id,
+                                                    isBookmarked: !checkRunBookmarked(run.id),
+                                                })}>
+                                                {checkRunBookmarked(run.id) ? (
+                                                    <BookmarkIcon />
+                                                ) : (
+                                                    <BookmarkBorderOutlinedIcon />
                                                 )}
-                                                <MenuItem
-                                                    disabled={experiments.length === 0}
-                                                    onClick={(e) => {
-                                                        setOverflowAnchorEl(null);
-                                                        setDownloadAnchorEl(e.currentTarget);
-                                                    }}>
-                                                    <ListItemIcon>
-                                                        <FileDownloadOutlinedIcon fontSize="small" />
-                                                    </ListItemIcon>
-                                                    <ListItemText>Download</ListItemText>
-                                                </MenuItem>
-                                                <Tooltip
-                                                    title={datasetExpiryLabel || ''}
-                                                    placement="left">
-                                                    <span>
+                                            </BookmarkButton>
+                                        )}
+                                        {run.name}
+                                    </RunHeaderName>
+                                    {run.parentRunId && (
+                                        <ParentRunInfo>
+                                            Parent:{' '}
+                                            <ParentRunLink
+                                                href={`/runs/${run.parentRunId}`}
+                                                underline="hover">
+                                                {run.parentRunName || run.parentRunId}
+                                            </ParentRunLink>
+                                        </ParentRunInfo>
+                                    )}
+                                    {error && <Alert severity="error">{error}</Alert>}
+                                </Box>
+                                {isRunBookmarksEnabled && isComplete && (
+                                    <RunHeaderActions>
+                                        {showCompactActions ? (
+                                            <>
+                                                <OverflowButton
+                                                    size="small"
+                                                    aria-label="More actions"
+                                                    onClick={(e) =>
+                                                        setOverflowAnchorEl(e.currentTarget)
+                                                    }>
+                                                    <MoreVertIcon />
+                                                </OverflowButton>
+                                                <OverflowMenu
+                                                    anchorEl={overflowAnchorEl}
+                                                    open={!!overflowAnchorEl}
+                                                    onClose={() => setOverflowAnchorEl(null)}>
+                                                    {canShare && (
                                                         <MenuItem
-                                                            disabled={!canFork}
-                                                            onClick={() => {
+                                                            onClick={(
+                                                                e: React.MouseEvent<HTMLLIElement>
+                                                            ) => {
                                                                 setOverflowAnchorEl(null);
-                                                                handleFork();
+                                                                onShareClick(
+                                                                    e as unknown as React.MouseEvent<HTMLButtonElement>
+                                                                );
                                                             }}>
                                                             <ListItemIcon>
-                                                                {isForking ? (
-                                                                    <CircularProgress
-                                                                        size={16}
-                                                                        sx={(theme) => ({
-                                                                            color: theme.color[
-                                                                                'green-100'
-                                                                            ].hex,
-                                                                        })}
-                                                                    />
-                                                                ) : (
-                                                                    <RestartAltIcon fontSize="small" />
-                                                                )}
+                                                                <ShareOutlinedIcon fontSize="small" />
                                                             </ListItemIcon>
                                                             <ListItemText>
+                                                                Share session
+                                                            </ListItemText>
+                                                        </MenuItem>
+                                                    )}
+                                                    <MenuItem
+                                                        disabled={experiments.length === 0}
+                                                        onClick={(e) => {
+                                                            setOverflowAnchorEl(null);
+                                                            setDownloadAnchorEl(e.currentTarget);
+                                                        }}>
+                                                        <ListItemIcon>
+                                                            <FileDownloadOutlinedIcon fontSize="small" />
+                                                        </ListItemIcon>
+                                                        <ListItemText>Download</ListItemText>
+                                                    </MenuItem>
+                                                    <Tooltip
+                                                        title={datasetExpiryLabel || ''}
+                                                        placement="left">
+                                                        <span>
+                                                            <MenuItem
+                                                                disabled={!canFork}
+                                                                onClick={() => {
+                                                                    setOverflowAnchorEl(null);
+                                                                    handleFork();
+                                                                }}>
+                                                                <ListItemIcon>
+                                                                    {isForking ? (
+                                                                        <CircularProgress
+                                                                            size={16}
+                                                                            sx={(theme) => ({
+                                                                                color: theme.color[
+                                                                                    'green-100'
+                                                                                ].hex,
+                                                                            })}
+                                                                        />
+                                                                    ) : (
+                                                                        <RestartAltIcon fontSize="small" />
+                                                                    )}
+                                                                </ListItemIcon>
+                                                                <ListItemText>
+                                                                    {isForking
+                                                                        ? 'Duplicating...'
+                                                                        : 'Refine in new session'}
+                                                                </ListItemText>
+                                                            </MenuItem>
+                                                        </span>
+                                                    </Tooltip>
+                                                </OverflowMenu>
+                                                <DownloadMenu
+                                                    anchorEl={downloadAnchorEl}
+                                                    open={!!downloadAnchorEl}
+                                                    onClose={() => setDownloadAnchorEl(null)}>
+                                                    <MenuItem
+                                                        {...mkDownloadCsvMenuItemAttrs({
+                                                            runId: run.id,
+                                                        })}
+                                                        onClick={() => handleDownload('csv')}>
+                                                        CSV
+                                                    </MenuItem>
+                                                    <MenuItem
+                                                        {...mkDownloadJsonMenuItemAttrs({
+                                                            runId: run.id,
+                                                        })}
+                                                        onClick={() => handleDownload('json')}>
+                                                        JSON
+                                                    </MenuItem>
+                                                </DownloadMenu>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Tooltip
+                                                    title={
+                                                        datasetExpiryLabel ||
+                                                        'Refine in new session'
+                                                    }
+                                                    placement="bottom">
+                                                    <span>
+                                                        <ExpandingActionButton
+                                                            className={isForking ? 'expanded' : ''}
+                                                            onClick={handleFork}
+                                                            disabled={!canFork}
+                                                            size="small"
+                                                            variant="outlined">
+                                                            {isForking ? (
+                                                                <CircularProgress
+                                                                    size={16}
+                                                                    sx={(theme) => ({
+                                                                        color: theme.color[
+                                                                            'green-100'
+                                                                        ].hex,
+                                                                    })}
+                                                                />
+                                                            ) : (
+                                                                <RestartAltIcon fontSize="small" />
+                                                            )}
+                                                            <ButtonLabel className="button-label">
                                                                 {isForking
                                                                     ? 'Duplicating...'
                                                                     : 'Refine in new session'}
-                                                            </ListItemText>
-                                                        </MenuItem>
+                                                            </ButtonLabel>
+                                                        </ExpandingActionButton>
                                                     </span>
                                                 </Tooltip>
-                                            </OverflowMenu>
-                                            <DownloadMenu
-                                                anchorEl={downloadAnchorEl}
-                                                open={!!downloadAnchorEl}
-                                                onClose={() => setDownloadAnchorEl(null)}>
-                                                <MenuItem
-                                                    {...mkDownloadCsvMenuItemAttrs({
-                                                        runId: run.id,
-                                                    })}
-                                                    onClick={() => handleDownload('csv')}>
-                                                    CSV
-                                                </MenuItem>
-                                                <MenuItem
-                                                    {...mkDownloadJsonMenuItemAttrs({
-                                                        runId: run.id,
-                                                    })}
-                                                    onClick={() => handleDownload('json')}>
-                                                    JSON
-                                                </MenuItem>
-                                            </DownloadMenu>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Tooltip
-                                                title={
-                                                    datasetExpiryLabel || 'Refine in new session'
-                                                }
-                                                placement="bottom">
-                                                <span>
-                                                    <ExpandingActionButton
-                                                        className={isForking ? 'expanded' : ''}
-                                                        onClick={handleFork}
-                                                        disabled={!canFork}
-                                                        size="small"
-                                                        variant="outlined">
-                                                        {isForking ? (
-                                                            <CircularProgress
-                                                                size={16}
-                                                                sx={(theme) => ({
-                                                                    color: theme.color['green-100']
-                                                                        .hex,
-                                                                })}
-                                                            />
-                                                        ) : (
-                                                            <RestartAltIcon fontSize="small" />
-                                                        )}
-                                                        <ButtonLabel className="button-label">
-                                                            {isForking
-                                                                ? 'Duplicating...'
-                                                                : 'Refine in new session'}
-                                                        </ButtonLabel>
-                                                    </ExpandingActionButton>
-                                                </span>
-                                            </Tooltip>
-                                            <ExpandingActionButton
-                                                className={downloadAnchorEl ? 'expanded' : ''}
-                                                {...mkDownloadBtnAttrs({ runId: run.id })}
-                                                onClick={(e) =>
-                                                    setDownloadAnchorEl(e.currentTarget)
-                                                }
-                                                disabled={
-                                                    experiments.length === 0 || isPreparingDownload
-                                                }
-                                                size="small"
-                                                variant="outlined">
-                                                <FileDownloadOutlinedIcon fontSize="small" />
-                                                <ButtonLabel className="button-label">
-                                                    {isPreparingDownload
-                                                        ? 'Preparing...'
-                                                        : 'Download'}
-                                                </ButtonLabel>
-                                            </ExpandingActionButton>
-                                            <DownloadMenu
-                                                anchorEl={downloadAnchorEl}
-                                                open={!!downloadAnchorEl}
-                                                onClose={() => setDownloadAnchorEl(null)}>
-                                                <MenuItem
-                                                    {...mkDownloadCsvMenuItemAttrs({
-                                                        runId: run.id,
-                                                    })}
-                                                    onClick={() => handleDownload('csv')}>
-                                                    CSV
-                                                </MenuItem>
-                                                <MenuItem
-                                                    {...mkDownloadJsonMenuItemAttrs({
-                                                        runId: run.id,
-                                                    })}
-                                                    onClick={() => handleDownload('json')}>
-                                                    JSON
-                                                </MenuItem>
-                                            </DownloadMenu>
-                                            {canShare && (
-                                                <Tooltip title="Share session" placement="bottom">
-                                                    <ExpandingActionButton
-                                                        onClick={onShareClick}
-                                                        size="small"
-                                                        variant="outlined">
-                                                        <ShareOutlinedIcon fontSize="small" />
-                                                        <ButtonLabel className="button-label">
-                                                            Share session
-                                                        </ButtonLabel>
-                                                    </ExpandingActionButton>
-                                                </Tooltip>
-                                            )}
-                                        </>
-                                    )}
-                                </RunHeaderActions>
+                                                <ExpandingActionButton
+                                                    className={downloadAnchorEl ? 'expanded' : ''}
+                                                    {...mkDownloadBtnAttrs({ runId: run.id })}
+                                                    onClick={(e) =>
+                                                        setDownloadAnchorEl(e.currentTarget)
+                                                    }
+                                                    disabled={
+                                                        experiments.length === 0 ||
+                                                        isPreparingDownload
+                                                    }
+                                                    size="small"
+                                                    variant="outlined">
+                                                    <FileDownloadOutlinedIcon fontSize="small" />
+                                                    <ButtonLabel className="button-label">
+                                                        {isPreparingDownload
+                                                            ? 'Preparing...'
+                                                            : 'Download'}
+                                                    </ButtonLabel>
+                                                </ExpandingActionButton>
+                                                <DownloadMenu
+                                                    anchorEl={downloadAnchorEl}
+                                                    open={!!downloadAnchorEl}
+                                                    onClose={() => setDownloadAnchorEl(null)}>
+                                                    <MenuItem
+                                                        {...mkDownloadCsvMenuItemAttrs({
+                                                            runId: run.id,
+                                                        })}
+                                                        onClick={() => handleDownload('csv')}>
+                                                        CSV
+                                                    </MenuItem>
+                                                    <MenuItem
+                                                        {...mkDownloadJsonMenuItemAttrs({
+                                                            runId: run.id,
+                                                        })}
+                                                        onClick={() => handleDownload('json')}>
+                                                        JSON
+                                                    </MenuItem>
+                                                </DownloadMenu>
+                                                {canShare && (
+                                                    <Tooltip
+                                                        title="Share session"
+                                                        placement="bottom">
+                                                        <ExpandingActionButton
+                                                            onClick={onShareClick}
+                                                            size="small"
+                                                            variant="outlined">
+                                                            <ShareOutlinedIcon fontSize="small" />
+                                                            <ButtonLabel className="button-label">
+                                                                Share session
+                                                            </ButtonLabel>
+                                                        </ExpandingActionButton>
+                                                    </Tooltip>
+                                                )}
+                                            </>
+                                        )}
+                                    </RunHeaderActions>
+                                )}
+                            </RunHeaderTopRow>
+                            {isRunning && (
+                                <RunHeaderMessage>
+                                    <Typography variant="caption">
+                                        AutoDiscovery is running. New findings will populate the
+                                        table below automatically. You can click on any hypothesis
+                                        to review the details while the run continues.
+                                    </Typography>
+                                    <br />
+                                    <Typography variant="caption">
+                                        Feel free to navigate away; your results will be here when
+                                        the analysis is complete.
+                                    </Typography>
+                                </RunHeaderMessage>
                             )}
-                        </RunHeaderTopRow>
-                        {isRunning && (
-                            <RunHeaderMessage>
-                                <Typography variant="caption">
-                                    AutoDiscovery is running. New findings will populate the table
-                                    below automatically. You can click on any hypothesis to review
-                                    the details while the run continues.
-                                </Typography>
-                                <br />
-                                <Typography variant="caption">
-                                    Feel free to navigate away; your results will be here when the
-                                    analysis is complete.
-                                </Typography>
-                            </RunHeaderMessage>
-                        )}
-                        {run.details.status === 'FAILED' && (
-                            <RunHeaderMessage>
-                                <Typography variant="caption">
-                                    AutoDiscovery failed. We weren't able to finish this analysis.
-                                    You might want to try again. If you keep seeing this message,
-                                    please share your feedback with us{' '}
-                                    <Link
-                                        href="https://docs.google.com/forms/d/e/1FAIpQLScmKqOj9EuOrfNlO0ySm_5ITPH80anDgC3FDBuSEeesgztv1Q/viewform"
-                                        rel="noopener noreferrer"
-                                        target="_blank">
-                                        via this form.
-                                    </Link>
-                                </Typography>
-                            </RunHeaderMessage>
-                        )}
-                    </RunHeader>
-                    <RunHeaderSubtitle>
-                        <StyledListItem>
-                            <StatusChip
-                                label={toSentenceCase(run.details.status)}
-                                size="small"
-                                $status={run.details.status}
-                            />
-                        </StyledListItem>
-                        <StyledListItem>
-                            {getRunStatusString(run.details, experiments)}
-                        </StyledListItem>
-                        {canStop && (
-                            <StopButton
-                                variant="text"
-                                startIcon={
-                                    cancelling ? (
-                                        <CircularProgress size={16} />
-                                    ) : (
-                                        <StopCircleOutlinedIcon />
-                                    )
-                                }
-                                onClick={handleStop}
-                                disabled={cancelling}>
-                                {cancelling ? 'Stopping...' : 'Stop run'}
-                            </StopButton>
-                        )}
-                    </RunHeaderSubtitle>
-
-                    <RunContent>
-                        <TopSurprisalsList />
-
-                        <RunToolbar>
-                            {run.stats && (
-                                <ExperimentCount>
-                                    <HourglassTopOutlinedIcon />
-                                    {isLoadingInitialExperiments ? (
-                                        'Loading experiments...'
-                                    ) : (
-                                        <>
-                                            {experiments.length}/{run.stats.requestedExperiments}{' '}
-                                            {experimentsLabel}
-                                        </>
-                                    )}
-                                </ExperimentCount>
+                            {run.details.status === 'FAILED' && (
+                                <RunHeaderMessage>
+                                    <Typography variant="caption">
+                                        AutoDiscovery failed. We weren't able to finish this
+                                        analysis. You might want to try again. If you keep seeing
+                                        this message, please share your feedback with us{' '}
+                                        <Link
+                                            href="https://docs.google.com/forms/d/e/1FAIpQLScmKqOj9EuOrfNlO0ySm_5ITPH80anDgC3FDBuSEeesgztv1Q/viewform"
+                                            rel="noopener noreferrer"
+                                            target="_blank">
+                                            via this form.
+                                        </Link>
+                                    </Typography>
+                                </RunHeaderMessage>
                             )}
-                            <RunToolbarButtons>
-                                <ParametersButton
+                        </RunHeader>
+                        <RunHeaderSubtitle>
+                            <StyledListItem>
+                                <StatusChip
+                                    label={toSentenceCase(run.details.status)}
+                                    size="small"
+                                    $status={run.details.status}
+                                />
+                            </StyledListItem>
+                            <StyledListItem>
+                                {getRunStatusString(run.details, experiments)}
+                            </StyledListItem>
+                            {canStop && (
+                                <StopButton
                                     variant="text"
-                                    startIcon={<SettingsOutlinedIcon />}
-                                    onClick={() => setIsParametersModalOpen(true)}
-                                    data-test-id={TEST_ID_SESSION_CONFIG_BUTTON}
-                                    {...mkSessionConfigBtnAttrs({ runId: run.id })}>
-                                    Session configuration
-                                </ParametersButton>
-                            </RunToolbarButtons>
-                        </RunToolbar>
+                                    startIcon={
+                                        cancelling ? (
+                                            <CircularProgress size={16} />
+                                        ) : (
+                                            <StopCircleOutlinedIcon />
+                                        )
+                                    }
+                                    onClick={handleStop}
+                                    disabled={cancelling}>
+                                    {cancelling ? 'Stopping...' : 'Stop run'}
+                                </StopButton>
+                            )}
+                        </RunHeaderSubtitle>
 
-                        <ExperimentsTable
-                            runStats={run.stats}
-                            surprisalWidth={run.metadata?.surprisalWidth}
-                            datasetExpired={datasetExpired}
-                            canExploreWithAsta={run.canExploreWithAsta}
-                        />
-                    </RunContent>
-                    {isDragEnabled && (
-                        <PanelDragHandle
-                            side="right"
-                            dragWidthPx={runPanelWidthPx ?? undefined}
-                            minWidthPx={300}
-                            onWidthPxChange={setRunPanelWidthPx}
-                        />
-                    )}
-                </RunPanel>
+                        <RunContent>
+                            <TopSurprisalsList />
+
+                            <RunToolbar>
+                                {run.stats && (
+                                    <ExperimentCount>
+                                        <HourglassTopOutlinedIcon />
+                                        {isLoadingInitialExperiments ? (
+                                            'Loading experiments...'
+                                        ) : (
+                                            <>
+                                                {experiments.length}/
+                                                {run.stats.requestedExperiments} {experimentsLabel}
+                                            </>
+                                        )}
+                                    </ExperimentCount>
+                                )}
+                                <RunToolbarButtons>
+                                    <ParametersButton
+                                        variant="text"
+                                        startIcon={<SettingsOutlinedIcon />}
+                                        onClick={() => setIsParametersModalOpen(true)}
+                                        data-test-id={TEST_ID_SESSION_CONFIG_BUTTON}
+                                        {...mkSessionConfigBtnAttrs({ runId: run.id })}>
+                                        Session configuration
+                                    </ParametersButton>
+                                </RunToolbarButtons>
+                            </RunToolbar>
+
+                            <ExperimentsTable
+                                runStats={run.stats}
+                                surprisalWidth={run.metadata?.surprisalWidth}
+                                datasetExpired={datasetExpired}
+                                canExploreWithAsta={run.canExploreWithAsta}
+                            />
+                        </RunContent>
+                        {isDragEnabled && (
+                            <PanelDragHandle
+                                side="right"
+                                dragWidthPx={runPanelWidthPx ?? undefined}
+                                minWidthPx={300}
+                                onWidthPxChange={setRunPanelWidthPx}
+                            />
+                        )}
+                    </RunPanel>
+                )}
 
                 <ExperimentPanelBackdrop
                     $isVisible={!!selectedExperiment}
@@ -837,13 +983,17 @@ export function RunViewContent({
 
                 {(!!selectedExperiment || isClosingPanel) && (
                     <ExperimentPanel
+                        ref={experimentPanelRef}
                         $isExpanded={isExpPanelExpanded}
                         $isClosing={isClosingPanel}
                         data-test-id={TEST_ID_EXPERIMENT_DETAILS_PANEL}
                         style={
                             {
-                                '--experiment-panel-width': expPanelWidthPx
-                                    ? `${expPanelWidthPx}px`
+                                // Embedded, alone beside the graph: at the right, as beside the run panel.
+                                marginTop: isOneSlot ? 16 : undefined,
+                                width: isOneSlot ? '100%' : undefined,
+                                '--experiment-panel-width': slotWidthPx
+                                    ? `${slotWidthPx}px`
                                     : '500px',
                             } as React.CSSProperties
                         }>
@@ -912,10 +1062,12 @@ export function RunViewContent({
                         )}
                         {!isExpPanelExpanded && isDragEnabled && (
                             <PanelDragHandle
-                                side="left"
-                                dragWidthPx={expPanelWidthPx ?? undefined}
+                                side={isOneSlot ? 'right' : 'left'}
+                                dragWidthPx={slotWidthPx ?? undefined}
                                 minWidthPx={300}
-                                onWidthPxChange={setExpPanelWidthPx}
+                                onWidthPxChange={
+                                    isOneSlot ? setRunPanelWidthPx : setExpPanelWidthPx
+                                }
                             />
                         )}
                     </ExperimentPanel>
@@ -936,6 +1088,33 @@ export function RunViewContent({
         </Container>
     );
 }
+
+// The embedded report's "N experiments": the graph's own count, as a button at the
+// view's top left that shows and hides the run panel.
+const RunPanelToggle = styled('button')`
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 5;
+    background: rgba(22, 54, 56, 0.9);
+    border: 0;
+    border-radius: 8px;
+    padding: 8px 12px;
+    color: #0fcb8c;
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.66;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+
+    &:hover {
+        background: #105257;
+    }
+    &:focus-visible {
+        outline: 2px solid #0fcb8c;
+        outline-offset: 2px;
+    }
+`;
 
 const Container = styled('div')`
     container: run-view / inline-size;

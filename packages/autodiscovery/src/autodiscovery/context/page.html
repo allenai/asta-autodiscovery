@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+{{made_by}}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="AutoDiscovery runs and the datasets they were given, as files.">
+{{fonts}}
+<style>{{css}}</style>
+</head>
+<body>
+<a class="skip" href="#view">Skip to the open file</a>
+<header class="top">
+  <button id="files-toggle" class="btn" aria-controls="explorer" aria-expanded="true">Files</button>
+  <a id="logo" href="#/runs">{{logo}}</a>
+</header>
+<div class="shell">
+  <nav id="explorer" aria-label="Files">
+    <ul id="tree" role="tree" aria-label="Files"></ul>
+  </nav>
+  <div id="tree-size" role="separator" aria-orientation="vertical" aria-label="Resize file tree" tabindex="0"></div>
+  <div id="scrim" hidden></div>
+  <main id="main">
+    <div id="tabs" role="tablist" aria-label="Open files"></div>
+    <div id="view" role="tabpanel" tabindex="-1">
+      <div id="md-view" hidden></div>
+      <div id="editor"></div>
+      <div id="pane" hidden></div>
+    </div>
+  </main>
+</div>
+<script type="application/json" id="data">{{data}}</script>
+<script id="cardview">{{cardview}}</script>
+<script>{{js}}</script>
+</body>
+</html>

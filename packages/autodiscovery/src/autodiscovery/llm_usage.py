@@ -12,6 +12,9 @@ from typing import Any
 
 _AG2_USAGE_TRACKER = None
 _AG2_USAGE_CONTEXT = threading.local()
+_CAPTURE = threading.local()  # responses' usage seen in this thread, while capture_usage() is open
+
+PRICE_SOURCE = "litellm.model_cost"  # where the rates of a usage summary's dollars come from
 
 
 def load_usage_events(events_path: str) -> list[dict[str, Any]]:
@@ -327,6 +330,11 @@ def record_ag2_response_usage(
         The recorded event dictionary, or ``None`` if tracking is disabled or
         usage payload is unavailable.
     """
+    captured = getattr(_CAPTURE, "usage", None)
+    if captured is not None:
+        got = _extract_usage_from_response(response)
+        if got is not None:
+            captured.append({"model": got.get("model"), "usage": got.get("usage") or {}})
     tracker = _AG2_USAGE_TRACKER
     if tracker is None:
         return None
@@ -341,8 +349,81 @@ def record_ag2_response_usage(
     )
 
 
+class capture_usage:  # noqa: N801 (a context manager, used as a verb)
+    """Collect the usage of every model response in this thread while open: ``with capture_usage() as got``
+    gives a list of ``{model, usage}``, filled as responses arrive (whether or not a tracker is configured).
+    """
+
+    def __enter__(self) -> list[dict[str, Any]]:
+        self.before = getattr(_CAPTURE, "usage", None)
+        _CAPTURE.usage = []
+        return _CAPTURE.usage
+
+    def __exit__(self, *exc: Any) -> None:
+        _CAPTURE.usage = self.before
+
+
+def cache_tokens(usage: Any) -> tuple[int, int]:
+    """(cached prompt tokens read, prompt tokens written to the cache) of one response's usage, as litellm
+    reports them: ``prompt_tokens_details.cached_tokens`` and ``cache_write_tokens`` (or
+    ``cache_creation_tokens``), or Anthropic's ``cache_read_input_tokens`` and ``cache_creation_input_tokens``.
+    """
+    details = _get_usage_value(usage, "prompt_tokens_details")
+    read = _coerce_int(_get_usage_value(details, "cached_tokens")) or _coerce_int(
+        _get_usage_value(usage, "cache_read_input_tokens")
+    )
+    write = (
+        _coerce_int(_get_usage_value(details, "cache_write_tokens"))
+        or _coerce_int(_get_usage_value(details, "cache_creation_tokens"))
+        or _coerce_int(_get_usage_value(usage, "cache_creation_input_tokens"))
+    )
+    return read, write
+
+
+def rates(model: str | None) -> dict[str, float] | None:
+    """A model's rates per token from litellm's price table: input, cache_read, cache_write and output (a missing
+    cache rate is the input rate). None when the table has no price for it, under its name or without its
+    provider prefix.
+    """
+    import litellm
+
+    if not model:
+        return None
+    entry = litellm.model_cost.get(model) or litellm.model_cost.get(model.split("/", 1)[-1])
+    if not entry or entry.get("input_cost_per_token") is None:
+        return None
+    inp = float(entry["input_cost_per_token"])
+    return {
+        "input": inp,
+        "cache_read": float(entry.get("cache_read_input_token_cost") or inp),
+        "cache_write": float(entry.get("cache_creation_input_token_cost") or inp),
+        "output": float(entry.get("output_cost_per_token") or 0.0),
+    }
+
+
+def usd_at_rates(
+    model: str | None, prompt: int, cached: int, written: int, completion: int
+) -> float | None:
+    """What a call cost at its model's rates: prompt tokens read from the cache at the cache-read rate, those
+    written to it at the cache-write rate, the rest at the input rate, and completion tokens at the output rate.
+    `prompt` counts all prompt tokens, cached and written ones included. None for a model with no price.
+    """
+    r = rates(model)
+    if r is None:
+        return None
+    fresh = max(0, prompt - cached - written)
+    return (
+        fresh * r["input"]
+        + cached * r["cache_read"]
+        + written * r["cache_write"]
+        + completion * r["output"]
+    )
+
+
 def _build_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build aggregate summaries from raw usage events."""
+    """Build aggregate summaries from raw usage events, with what they cost at litellm's rates."""
+    import importlib.metadata
+
     summary = {
         "totals": _empty_bucket(),
         "by_model": {},
@@ -356,6 +437,23 @@ def _build_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         _accumulate(summary["by_agent"], event, key=event.get("agent_name") or "unassigned")
         _accumulate(summary["by_node"], event, key=event.get("node_id") or "run_level")
         _accumulate(summary["by_component"], event, key=event.get("component") or "unknown")
+    for bucket in [
+        summary["totals"],
+        *(b for k in summary if k != "totals" for b in summary[k].values()),
+    ]:
+        bucket["usd"] = round(bucket["usd"], 6)
+    try:
+        version = importlib.metadata.version("litellm")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown"
+    summary["pricing"] = {
+        "source": f"{PRICE_SOURCE} (litellm {version})",
+        "note": "usd: fresh prompt tokens at the input rate, cached_prompt_tokens at the cache-read rate, "
+        "cache_write_tokens at the cache-write rate (the input rate where none is listed), completion tokens "
+        "at the output rate; unpriced_models are counted at $0",
+        "rates_per_token": {m: rates(m) for m in summary["by_model"] if rates(m)},
+        "unpriced_models": sorted(m for m in summary["by_model"] if not rates(m)),
+    }
     return summary
 
 
@@ -364,11 +462,15 @@ def _accumulate(target: dict[str, Any], event: dict[str, Any], key: str | None =
     bucket = target if key is None else target.setdefault(key, _empty_bucket())
     prompt, completion, total = _event_token_counts(event)
     reasoning = _event_reasoning_tokens(event)
+    cached, written = cache_tokens(event.get("usage"))
     bucket["calls"] += 1
     bucket["prompt_tokens"] += prompt
+    bucket["cached_prompt_tokens"] += cached
+    bucket["cache_write_tokens"] += written
     bucket["completion_tokens"] += completion
     bucket["total_tokens"] += total
     bucket["reasoning_tokens"] += reasoning
+    bucket["usd"] += usd_at_rates(event.get("model"), prompt, cached, written, completion) or 0.0
 
 
 def _empty_bucket() -> dict[str, Any]:
@@ -376,9 +478,12 @@ def _empty_bucket() -> dict[str, Any]:
     return {
         "calls": 0,
         "prompt_tokens": 0,
+        "cached_prompt_tokens": 0,
+        "cache_write_tokens": 0,
         "completion_tokens": 0,
         "total_tokens": 0,
         "reasoning_tokens": 0,
+        "usd": 0.0,
     }
 
 

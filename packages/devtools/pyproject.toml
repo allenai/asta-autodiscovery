@@ -8,13 +8,13 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Allen Institute for Artificial Intelligence" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "google-cloud-storage",
 ]
 
 [project.optional-dependencies]
-cli = ["asta-code-execution"]
+cli = ["asta-code-execution==2.0.0"]
 
 [project.scripts]
 ipython-session = "devtools.cli:main"

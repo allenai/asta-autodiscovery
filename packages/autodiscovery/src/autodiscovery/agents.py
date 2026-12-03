@@ -416,6 +416,81 @@ def code_transform_working_dir(backend: str, work_dir: str, modal_working_dir: s
     return os.path.abspath(work_dir)
 
 
+def build_host_backend(
+    backend: str, work_dir: str, extra_packages: list[str] | None = None
+) -> _IPythonBackendAdapter:
+    """Return the sandbox for a backend that runs cells on this machine.
+
+    ``process`` runs each cell in an isolated venv in a subprocess. ``local``
+    uses the job's own Python environment, with no per-cell venv; it still runs
+    each cell in a child process (use_subprocess), which is what makes the
+    timeout enforceable, so the difference from ``process`` is only that the
+    cell sees the job's installed packages rather than a curated venv.
+
+    ``extra_packages`` are pip requirements added to the ``process`` venv; the
+    ``local`` backend uses the job's environment as it is and ignores them.
+    """
+    if backend == "process":
+        from code_execution import ProcessIPythonBackend
+
+        return _IPythonBackendAdapter(
+            ProcessIPythonBackend(cwd=work_dir, extra_packages=extra_packages)
+        )
+    if backend == "local":
+        from code_execution import LocalIPythonBackend
+
+        return _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True)
+    raise ValueError(f"unknown code execution backend: {backend!r}")
+
+
+class CodeExecutionUnavailableError(RuntimeError):
+    """A trivial cell failed, so no experiment's code could run either."""
+
+
+def check_code_execution(
+    backend: str, work_dir: str, dataset_names: list[str], *, timeout: float
+) -> None:
+    """Run one trivial cell exactly as experiment cells run, and raise if it fails.
+
+    The cell goes through the same code transform and backend as every
+    experiment's code, imports the packages experiments rely on, and checks
+    that each dataset is in the working directory. Without this check, an
+    environment that cannot run code fails each experiment in turn, and the
+    search spends its whole budget on failures.
+    """
+    probe = (
+        "import json\n"
+        "import matplotlib\n"
+        "import pandas\n"
+        f"print(json.dumps([n for n in {sorted(dataset_names)!r} if not os.path.exists(n)]))\n"
+    )
+    transform = SimpleCodeBlockTransform(
+        working_dir=code_transform_working_dir(backend, work_dir, None)
+    )
+    message = transform.apply_transform([{"content": json.dumps({"code": probe})}])[-1]
+    code = message["content"].removeprefix("```python\n").removesuffix("\n```")
+
+    hint = f"AutoDiscovery cannot run code with the {backend!r} backend on this machine"
+    try:
+        result = _run_async(build_host_backend(backend, work_dir).run_code(code, timeout))
+    except Exception as e:
+        raise CodeExecutionUnavailableError(f"{hint}: {type(e).__name__}: {e}") from e
+    if not result.success:
+        detail = (
+            f"{result.error.etype}: {result.error.evalue}\n{''.join(result.error.traceback)}"
+            if result.error
+            else (result.stderr or "the cell failed with no output")
+        )
+        raise CodeExecutionUnavailableError(f"{hint}. A trivial cell failed:\n{detail}")
+    lines = result.stdout.strip().splitlines()
+    missing = json.loads(lines[-1]) if lines else sorted(dataset_names)
+    if missing:
+        raise CodeExecutionUnavailableError(
+            f"{hint}: these datasets are not in the working directory {work_dir}: "
+            + ", ".join(missing)
+        )
+
+
 class SimpleCodeBlockTransform(transforms.MessageTransform):
     """Simple transform that extracts code from JSON and wraps it in markdown code blocks."""
 
@@ -436,7 +511,9 @@ class SimpleCodeBlockTransform(transforms.MessageTransform):
         # Prepend code to change to the working directory where data is mounted
         # This allows code to find files by their basename
         if self.working_dir:
-            chdir_code = f"import os\nos.chdir('{self.working_dir}')\n\n"
+            # repr() quotes the path as a Python literal: a Windows path such as
+            # C:\Users\... is not valid inside a plain string ("\U" is an escape).
+            chdir_code = f"import os\nos.chdir({self.working_dir!r})\n\n"
             code = chdir_code + code
 
         # Wrap in markdown code blocks
@@ -481,6 +558,13 @@ class LiteLLMAG2Client:
         }
         if not llm.accepts_temperature(self.model):
             kwargs.pop("temperature", None)
+        if llm.provider_of(self.model) == "anthropic":
+            # Anthropic caches only what a request marks (OpenAI caches automatically). Mark the
+            # system prompt and the latest message, so each agent turn reuses the stable prefix.
+            kwargs["cache_control_injection_points"] = [
+                {"location": "message", "role": "system"},
+                {"location": "message", "index": -1},
+            ]
         response = llm.complete(self.model, params["messages"], **kwargs)
         # This is the single point every AG2 response flows through, so usage is
         # recorded here rather than by patching AG2's OpenAIWrapper.
@@ -539,11 +623,128 @@ def get_llm_config(
     return {"config_list": [entry], "cache_seed": None}
 
 
+def config_for_agent(llm_config: dict[str, Any], agent_name: str, **extra: Any) -> dict[str, Any]:
+    """Copy ``llm_config`` with ``agent_name`` on each config entry, so usage records name the agent."""
+    entries = [{**entry, "agent_name": agent_name} for entry in llm_config["config_list"]]
+    return {**llm_config, "config_list": entries, **extra}
+
+
+# Agents whose system prompts a prompt directory may change.
+PROMPTABLE_AGENTS = (
+    "experiment_generator",
+    "experiment_programmer",
+    "experiment_code_analyst",
+    "experiment_reviewer",
+    "experiment_reviser",
+)
+# The agents that build a run's context from documents (autodiscovery.context.team), which read
+# the same directory.
+CONTEXT_AGENTS = ("context_writer", "context_classifier", "context_auditor")
+
+
+def read_prompt_overrides(prompt_dir: str) -> dict[str, tuple[str, str]]:
+    """Read per-agent system-prompt overrides from a directory.
+
+    For each agent in ``PROMPTABLE_AGENTS`` or ``CONTEXT_AGENTS`` the directory may hold:
+
+    - ``<agent>.md``: appended to the agent's built-in system prompt, or
+    - ``<agent>.replace.md``: used instead of it.
+
+    Any other ``.md`` file is an error, so a misspelled agent name fails the run
+    instead of being silently ignored.
+
+    Args:
+        prompt_dir: Directory to read.
+
+    Returns:
+        Mapping of agent name to ``(mode, text)``, where mode is "append" or "replace".
+
+    Raises:
+        ValueError: If the directory is missing, holds an unrecognized ``.md`` file, or
+            gives both forms for one agent.
+    """
+    if not os.path.isdir(prompt_dir):
+        raise ValueError(f"prompt directory not found: {prompt_dir}")
+    overrides: dict[str, tuple[str, str]] = {}
+    for fname in sorted(os.listdir(prompt_dir)):
+        if not fname.endswith(".md"):
+            continue
+        if fname.endswith(".replace.md"):
+            name, mode = fname[: -len(".replace.md")], "replace"
+        else:
+            name, mode = fname[: -len(".md")], "append"
+        if name not in PROMPTABLE_AGENTS + CONTEXT_AGENTS:
+            raise ValueError(
+                f"unrecognized prompt file {fname!r} in {prompt_dir}; expected <agent>.md or "
+                f"<agent>.replace.md for one of: {', '.join(PROMPTABLE_AGENTS + CONTEXT_AGENTS)}"
+            )
+        if name in overrides:
+            raise ValueError(f"both {name}.md and {name}.replace.md are in {prompt_dir}")
+        with open(os.path.join(prompt_dir, fname)) as f:
+            overrides[name] = (mode, f.read().strip())
+    return overrides
+
+
+def apply_prompt_overrides(agents: dict[str, ConversableAgent], prompt_dir: str) -> None:
+    """Append to or replace agents' system prompts from ``prompt_dir``, in place.
+
+    See ``read_prompt_overrides`` for the file layout. A replacement drops built-in
+    instructions the run relies on (for example, the generator's "generate exactly N"
+    and the programmer's debugging rules), so appending is the safer default.
+    """
+    for name, (mode, text) in read_prompt_overrides(prompt_dir).items():
+        if name in CONTEXT_AGENTS:  # not an experiment agent: read by autodiscovery.context
+            continue
+        agent = agents[name]
+        if mode == "replace":
+            agent.update_system_message(text)
+        else:
+            agent.update_system_message(f"{agent.system_message}\n\n{text}")
+
+
+#: Generic guidance on how data were collected, added to the agents that design, write and
+#: judge analyses. Nothing in it is specific to one dataset.
+DATA_COLLECTION_NUDGE = (
+    "Before choosing a method, check how the data were collected and what that implies for the analysis: "
+    "the unit of observation, how units were sampled (weights, strata, clusters), how each variable was measured, "
+    "what is missing and why, and any clustering, spatial or temporal dependence. "
+)
+
+
+def reviewer_system_message() -> str:
+    """The experiment reviewer's system prompt.
+
+    Only problems that make the reported conclusion unreliable and that a revision can fix are blocking.
+    What the data cannot establish is a limitation: the experiment concludes with it stated, or as
+    inconclusive, rather than being sent back until its revisions run out.
+    """
+    return (
+        "You are a research scientist responsible for holistically reviewing the entire experiment pipeline, i.e., the generated code, the output, and the analysis w.r.t. the original experiment plan. "
+        "Assess whether the experiment was faithfully implemented, i.e., whether the implementation follows the experiment plan without significant deviation and whether the hypothesis was in fact tested sufficiently. "
+        f"{DATA_COLLECTION_NUDGE}"
+        "First list every problem you find, as thoroughly as you can. Then sort each one into one of two lists.\n"
+        "`blocking`: a problem a revision can fix that makes a reported result unreliable: (1) an error in the code, data handling or method, for example a variable used with the wrong meaning or coding, "
+        "a design feature ignored where it changes the inference, an invalid or unidentified model, or a numerical artefact reported as a finding; or "
+        "(2) the analysis that was run does not actually test the hypothesis, though these data could.\n"
+        "`limitations`: what these data cannot establish, however the analysis is revised (a variable that was not measured, too few cases, a design that cannot separate two explanations, "
+        "a question the data do not reach): the experiment concludes with that limitation stated, or as inconclusive, and is not blocked for it. Also: departures from the plan that do not "
+        "affect the test of the hypothesis, missing secondary outputs, requests for extra robustness checks, and general caveats (selection into the sample, unmeasured confounding, a "
+        "cross-sectional design) that are stated rather than shown to matter here.\n"
+        "Before calling a problem blocking, ask whether a revision with these data could fix it. If no revision could, it is a limitation, however much it matters: say so, and "
+        "accept a conclusion that states it or calls the result inconclusive. When unsure whether a fixable data or method error matters, treat it as blocking: a revision can fix it.\n"
+        "If the output contains an '[output truncated: ...]' notice, the omitted part is not visible to you: do not block because a result might be in it; note it as a limitation instead.\n"
+        "When reviewing a revised experiment, first check whether each earlier blocking problem was fixed. Raise a new blocking problem only if it meets the same bar.\n"
+        "Return the success status as **false** if and only if `blocking` is not empty, and say in the feedback what must be redone. "
+        "Otherwise return the success status as **true** and provide a summary of the hypothesis, experiment results, and findings, noting the limitations."
+    )
+
+
 def get_agents(
     work_dir,
     *,
     model_name,
     vision_model,
+    generator_model_name: str | None = None,
     temperature=None,
     reasoning_effort=None,
     branching_factor=3,
@@ -555,6 +756,8 @@ def get_agents(
     dataset_paths=None,
     datalib_dirs=None,
     usage_tracker: UsageTracker | None = None,
+    prompt_dir: str | None = None,
+    sandbox_packages: list[str] | None = None,
 ) -> dict[str, ConversableAgent]:
     """Build and return the conversational agents used by AutoDiscovery.
 
@@ -576,6 +779,10 @@ def get_agents(
         vision_model: Vision model for plot analysis, as litellm's
             ``<provider>/<model>``.
         usage_tracker: Optional usage tracker for direct image-analysis calls.
+        prompt_dir: Optional directory of per-agent system-prompt overrides; see
+            ``apply_prompt_overrides``.
+        sandbox_packages: Extra pip packages for the code sandbox, added to the
+            built-in list (process and modal backends).
 
     Returns:
         Dictionary mapping agent name to agent instance.
@@ -585,6 +792,16 @@ def get_agents(
         temperature=temperature,
         reasoning_effort=reasoning_effort,
     )
+    # The experiment generator may use its own model; every other agent uses model_name.
+    generator_llm_config = (
+        get_llm_config(
+            model_name=generator_model_name,
+            temperature=temperature,
+            reasoning_effort=reasoning_effort,
+        )
+        if generator_model_name and generator_model_name != model_name
+        else llm_config
+    )
 
     # Create token limit transform.
     # `model` must be set explicitly: MessageTokenLimiter defaults to "gpt-3.5-turbo-0613"
@@ -593,7 +810,13 @@ def get_agents(
     token_limit_capability = transform_messages.TransformMessages(
         transforms=[
             transforms.MessageTokenLimiter(
-                max_tokens_per_message=10_000, min_tokens=12_000, model="gpt-4o"
+                # 40k: a full experiment output (code-execution output is capped at
+                # MAX_CODE_OUTPUT_CHARS, harness output at 60k characters) must reach the
+                # analyst and reviewer whole; a silent cut made the reviewer block on
+                # results it could not see.
+                max_tokens_per_message=40_000,
+                min_tokens=12_000,
+                model="gpt-4o",
             )
         ]
     )
@@ -606,10 +829,11 @@ def get_agents(
 
     experiment_generator = ConversableAgent(
         name="experiment_generator",
-        llm_config={
-            **llm_config,
-            "response_format": ExperimentList if not experiment_first else ExperimentHypothesisList,
-        },
+        llm_config=config_for_agent(
+            generator_llm_config,
+            "experiment_generator",
+            response_format=ExperimentList if not experiment_first else ExperimentHypothesisList,
+        ),
         system_message=(
             "You are a research scientist who is interested in doing open-ended, data-driven research using the provided dataset(s). "
             f"{_user_query_or_empty}"
@@ -636,11 +860,13 @@ def get_agents(
 
     if backend == "process":
         # The process backend places an `install-package` script on PATH
-        # that installs into a per-cell temp directory via uv.
-        install_snippet = """\nimport subprocess
+        # that installs into a per-cell temp directory via uv. shutil.which
+        # finds it on Windows too, where it is install-package.cmd.
+        install_snippet = """\nimport shutil
+import subprocess
 
 def install(package):
-    subprocess.check_call(["install-package", package])\n\n\n"""
+    subprocess.check_call([shutil.which("install-package"), package])\n\n\n"""
     else:
         install_snippet = """\nimport subprocess
 import sys
@@ -651,7 +877,9 @@ def install(package):
     # Experiment Programmer
     experiment_programmer = ConversableAgent(
         name="experiment_programmer",
-        llm_config={**llm_config, "response_format": ExperimentCode},
+        llm_config=config_for_agent(
+            llm_config, "experiment_programmer", response_format=ExperimentCode
+        ),
         system_message=(
             "You are a scientific experiment programmer proficient in writing python code given an experiment plan. "
             "Your code will be included in a python file that is executed and any relevant results should be printed to standard out or presented using plt.show appropriately. "
@@ -659,6 +887,7 @@ def install(package):
             "Ensure your code is clean and concise, and include debug statements only when they are absolutely necessary. "
             "Use only the dataset given and do not assume any other files are available. "
             f"{_datalib_note}"
+            f"{DATA_COLLECTION_NUDGE}"
             "The state is not preserved between code blocks, so do not assume any variables or imports from previous code blocks. "
             "Import any libraries you need to use. Always attempt to import a library before installing it (it may already be installed). "
             "If you need to install a library, use the following code example:"
@@ -684,7 +913,9 @@ def install(package):
     # Experiment Analyst
     experiment_analyst = ConversableAgent(
         name="experiment_code_analyst",
-        llm_config={**llm_config, "response_format": ExperimentAnalyst},
+        llm_config=config_for_agent(
+            llm_config, "experiment_code_analyst", response_format=ExperimentAnalyst
+        ),
         system_message=(
             "You are a research scientist responsible for evaluating the code execution output for a scientific experiment written by a programmer. "
             "If no code was executed, there was an error, or the code fails silently, return the success status as **false**. "
@@ -699,27 +930,25 @@ def install(package):
     # Experiment Reviewer
     experiment_reviewer = ConversableAgent(
         name="experiment_reviewer",
-        llm_config={**llm_config, "response_format": ExperimentReviewer},
-        system_message=(
-            "You are a research scientist responsible for holistically reviewing the entire experiment pipeline, i.e., the generated code, the output, and the analysis w.r.t. the original experiment plan. "
-            "Assess whether the experiment was faithfully implemented, i.e., whether the implementation follows the experiment plan without significant deviation and whether the hypothesis was in fact tested sufficiently. "
-            "If you find issues or inconsistencies in any part of the experiment pipeline, return the success status as **false** and provide feedback about what is wrong. "
-            "Otherwise, return the success status as **true** and provide a summary of the hypothesis, experiment results, and findings."
+        llm_config=config_for_agent(
+            llm_config, "experiment_reviewer", response_format=ExperimentReviewer
         ),
+        system_message=reviewer_system_message(),
         human_input_mode="NEVER",
     )
 
     # Experiment Reviser
     experiment_reviser = ConversableAgent(
         name="experiment_reviser",
-        llm_config={**llm_config, "response_format": Experiment},
+        llm_config=config_for_agent(llm_config, "experiment_reviser", response_format=Experiment),
         system_message=(
             "You are a research scientist revisiting the most recent experiment, which could not be conducted correctly due to issues in the code or the formulation of the experiment plan,"
-            "as indicated by the reviewer. Your goal is to revise this failed experiment plan by addressing the issues and limitations pointed out by the reviewer. "
+            "as indicated by the reviewer. Your goal is to revise this failed experiment plan by addressing the blocking problems pointed out by the reviewer, and the limitations where that is cheap. "
             "The revised experiment plan should still aim to validate the most recent hypothesis. "
             "Do not provide the code yourself but explain in natural language what the experiment should do for a programmer. "
             "Strictly use only the dataset provided and do not create synthetic data or columns that cannot be derived from the given columns. "
             f"{_datalib_note}"
+            f"{DATA_COLLECTION_NUDGE}"
             "The experiment should be creative, independent, and self-contained. "
             "Generally, in typical data-driven research, you will need to explore and visualize the data for possible high-level insights, clean, transform, or derive new variables from the dataset to be suited for the investigation, deep-dive into specific parts of the data for fine-grained analysis, perform data modeling, and run statistical tests."
         ),
@@ -762,6 +991,7 @@ def install(package):
                 "scikit-learn",
                 "scipy",
                 "statsmodels",
+                *(sandbox_packages or []),
             ]
         )
 
@@ -810,35 +1040,14 @@ def install(package):
             f"Using Modal sandbox with bucket gs://{bucket_name}/{key_prefix} mounted at {modal_mount_path}"
         )
         print(f"Working directory will be: {modal_working_dir}")
-    elif backend == "process":
-        # Use isolated subprocess for code execution
-        from code_execution import ProcessIPythonBackend
-
-        process_backend = ProcessIPythonBackend(cwd=work_dir)
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(process_backend),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using process backend with work_dir: {work_dir}")
-    elif backend == "local":
-        # Local: the job's own Python environment, with no per-cell venv.
-        # It still runs each cell in a child process (use_subprocess), which is
-        # what LocalCommandLineCodeExecutor used to give us and what makes the
-        # timeout enforceable; the difference from `process` is only that the
-        # cell sees the job's installed packages rather than a curated venv.
-        from code_execution import LocalIPythonBackend
-
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using local backend with work_dir: {work_dir}")
     else:
-        raise ValueError(f"unknown code execution backend: {backend!r}")
+        executor = SandboxCodeExecutor(
+            build_host_backend(backend, work_dir, extra_packages=sandbox_packages),
+            timeout=code_timeout,
+            vision_model=vision_model,
+            usage_tracker=usage_tracker,
+        )
+        print(f"Using {backend} backend with work_dir: {work_dir}")
 
     # Create an agent with code executor configuration.
     code_executor = ConversableAgent(
@@ -884,4 +1093,6 @@ def install(package):
         token_limit_capability.add_to_agent(agent)
 
     agents_dict = {agent.name: agent for agent in agents}
+    if prompt_dir:
+        apply_prompt_overrides(agents_dict, prompt_dir)
     return agents_dict

@@ -8,6 +8,7 @@ import os
 #: needed for ``--dedupe``.
 MODEL_ENV = "AUTODISCOVERY_MODEL"
 BELIEF_MODEL_ENV = "AUTODISCOVERY_BELIEF_MODEL"
+GENERATOR_MODEL_ENV = "AUTODISCOVERY_GENERATOR_MODEL"
 VISION_MODEL_ENV = "AUTODISCOVERY_VISION_MODEL"
 EMBEDDING_MODEL_ENV = "AUTODISCOVERY_EMBEDDING_MODEL"
 
@@ -26,6 +27,95 @@ def model_from_env(var: str) -> str | None:
     return value or None
 
 
+def _nonnegative_float(value: str) -> float:
+    """An argparse type: a float of 0 or more."""
+    number = float(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
+    return number
+
+
+def _nonnegative_int(value: str) -> int:
+    n = int(value)
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {n}")
+    return n
+
+
+def add_agent_prompt_arguments(target: argparse._ActionsContainer) -> None:
+    """Add the flags that adjust the experiment agents' prompts and review loop.
+
+    Shared by the engine's :class:`ArgParser` and the ``auto-discovery`` CLI.
+
+    Args:
+        target: An ``argparse`` parser or argument group.
+    """
+    target.add_argument(
+        "--prompt_dir",
+        type=str,
+        default=None,
+        help=(
+            "Directory of per-agent system-prompt changes. For each of experiment_generator, "
+            "experiment_programmer, experiment_code_analyst, experiment_reviewer and "
+            "experiment_reviser (and context_writer, context_classifier and context_auditor, which "
+            "build the context from --input), <agent>.md is appended to the built-in prompt and "
+            "<agent>.replace.md replaces it. Any other .md file is an error."
+        ),
+    )
+    target.add_argument(
+        "--sandbox_package",
+        action="append",
+        default=None,
+        metavar="REQUIREMENT",
+        help=(
+            "Extra pip package for the code sandbox, installed in addition to the built-in list "
+            "(process and modal backends). Repeat for several, e.g. --sandbox_package rpy2 "
+            "--sandbox_package 'lifelines>=0.29'. Not used by the codex or claude_agent harness."
+        ),
+    )
+    target.add_argument(
+        "--harness",
+        choices=["native", "codex", "claude_agent"],
+        default="native",
+        help=(
+            "What implements each experiment plan: native (AutoDS's own programmer, executor and "
+            "analyst agents), codex (the OpenAI Codex CLI) or claude_agent (the Claude Agent SDK). "
+            "AutoDS's reviewer, reviser, generator and belief scoring are the same for all of them "
+            "(default: native)"
+        ),
+    )
+    target.add_argument(
+        "--harness_model",
+        default=None,
+        help="Model for an external harness, e.g. openai/gpt-6-sol or anthropic/claude-sonnet-5-5 (default: --model)",
+    )
+    target.add_argument(
+        "--experiment_max_usd",
+        type=_nonnegative_float,
+        default=4.5,
+        help=(
+            "What one experiment may spend, in USD, before an experiment with a blocking problem "
+            "stops being revised, re-run and re-reviewed. Revisions stop at this or at "
+            "--max_revisions, whichever comes first, and as soon as the reviewer finds nothing "
+            "blocking. One still blocked after that is kept but marked unsuccessful, so it is not "
+            "scored. An experiment whose models report no price is bounded by --max_revisions "
+            "alone (default: 4.5, about a first attempt and three revisions in recent runs; 0 "
+            "disables revision)"
+        ),
+    )
+    target.add_argument(
+        "--max_revisions",
+        type=_nonnegative_int,
+        default=3,
+        help=(
+            "How many times one experiment with a blocking problem may be revised, re-run and "
+            "re-reviewed. Revisions stop at this count or at --experiment_max_usd, whichever comes "
+            "first; it alone bounds an experiment whose models report no price (default: 3; 0 "
+            "disables revision)"
+        ),
+    )
+
+
 def add_model_arguments(target: argparse._ActionsContainer) -> None:
     """Add the model flags, with their environment fallbacks, to a parser or group.
 
@@ -42,9 +132,19 @@ def add_model_arguments(target: argparse._ActionsContainer) -> None:
         type=str,
         default=model_from_env(MODEL_ENV),
         help=MODEL_FLAG_HELP.format(
-            role="all agents (except the belief distribution agent)",
+            role="all agents except the belief distribution agent (and the experiment generator when --generator_model is set)",
             env=MODEL_ENV,
             fallback="; one of the two is required",
+        ),
+    )
+    target.add_argument(
+        "--generator_model",
+        type=str,
+        default=model_from_env(GENERATOR_MODEL_ENV),
+        help=MODEL_FLAG_HELP.format(
+            role="the experiment generator, which proposes hypotheses and experiments",
+            env=GENERATOR_MODEL_ENV,
+            fallback=", else to --model",
         ),
     )
     target.add_argument(
@@ -88,6 +188,7 @@ class ArgParser(argparse.ArgumentParser):
         )
         self.add_argument("--out_dir", type=str, required=True, help="Output directory for logs.")
         add_model_arguments(self)
+        add_agent_prompt_arguments(self)
         self.add_argument(
             "--embedding_dimensions",
             type=int,

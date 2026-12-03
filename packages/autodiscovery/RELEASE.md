@@ -28,7 +28,7 @@ Full notes: [CHANGELOG](https://github.com/allenai/asta-autodiscovery/blob/main/
 
 ## Installation
 
-Requires Python 3.13 or newer.
+Requires Python 3.12 or newer, on macOS, Linux or Windows.
 
 ```sh
 pip install asta-autodiscovery
@@ -66,7 +66,7 @@ new findings by itself.
 
 | Flag | Description |
 | --- | --- |
-| `--n_experiments` | Number of experiments to run (required). |
+| `--n_experiments` | Number of experiments to run (required, except with `--context_only`). |
 | `--out_dir` | Output directory for results and the HTML report (required). |
 | `--name` | Short title for the run. |
 | `--description` | Context about the dataset: provenance, collection method, known gaps. |

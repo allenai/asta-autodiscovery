@@ -1,0 +1,10 @@
+{
+ "description": "# kano\n\n## Where the data come from\n\nThe records come from village surveys. [E1]\n\n## How they were collected\n\nVillages were visited every ten weeks in round 0. [E1] Villages were visited every ten weeks in round 1. [E1] Villages were visited every ten weeks in round 2. [E1]\n\n## Known gaps and cautions\n\nAges were estimated. [E4]\n\n## Sources\n\nEach sentence above ends with the snippets of the source documents it rests on, by id: [E12] is the item of snippets.json whose id is E12. When you rely on one, cite it the same way, such as [E12] or [E3, E25], in your plan, code comments and conclusions. Any sentence of a snippet that reports a result has been removed.\n",
+ "datasets": [
+  {
+   "name": "../source/kano_project/data/kano.db",
+   "description": ""
+  }
+ ],
+ "name": "kano"
+}

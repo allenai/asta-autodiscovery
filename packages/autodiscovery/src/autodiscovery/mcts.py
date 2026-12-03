@@ -13,6 +13,7 @@ from autodiscovery.mcts_utils import (
     get_node_level_idx,
     get_query_from_experiment,
 )
+from autodiscovery.structured_outputs import review_succeeded, review_text
 from autodiscovery.utils import try_loading_dict
 
 
@@ -250,10 +251,8 @@ class MCTSNode:
                 latest_analyst = try_loading_dict(msg.get("content")).get("analysis", "N/A")
             elif not latest_reviewer and msg.get("name") == "experiment_reviewer":
                 latest_reviewer = try_loading_dict(msg.get("content"))
-                latest_reviewer_feedback = latest_reviewer.get("feedback", "N/A")
-                if latest_reviewer_feedback == "":
-                    latest_reviewer_feedback = "N/A"
-                latest_reviewer_success = latest_reviewer.get("success", False)
+                latest_reviewer_feedback = review_text(latest_reviewer) or "N/A"
+                latest_reviewer_success = review_succeeded(latest_reviewer)
             elif not latest_experiment_generator and msg.get("name") == "experiment_generator":
                 latest_experiment_generator = try_loading_dict(msg.get("content")).get(
                     "experiments", []

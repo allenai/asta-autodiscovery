@@ -76,6 +76,16 @@ The temporary directory holding the dataset links, or copies, is removed when
 the run ends. 2.0.0 left it in the system temp directory. Files that experiment
 code wrote there go with it.
 
+### Changed: the reviewer fails an experiment only when its main result is unsound
+
+The experiment reviewer was told to fail an experiment for any issue or
+inconsistency against its plan, so sound experiments were thrown out for a
+missing secondary diagnostic or robustness check. It now fails an experiment
+only when the hypothesis was not tested, the code does not do what the analysis
+claims, the results are misreported, or the method is invalid for the data.
+Other gaps go in its feedback. More experiments pass, on every backend and in
+hosted runs.
+
 ## 2.0.0
 
 **Every run must now name its model.** A command line that relied on the 1.x

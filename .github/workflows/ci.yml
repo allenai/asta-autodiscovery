@@ -7,6 +7,9 @@ on:
   pull_request:
     branches:
       - main
+    # labeled: adding the `integration` label starts the real-model job on a PR.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 jobs:
   # This build is purely for CI. The built images are not pushed anywhere.
@@ -195,12 +198,13 @@ jobs:
   # Integration: one experiment through the CLI against a real model, on every
   # supported OS and Python, with uv on PATH and without. Nothing is mocked. It
   # needs the repository secrets OPENAI_API_KEY, VERTEXAI_PROJECT and
-  # VERTEX_CREDENTIALS_JSON (a service-account key). A pull request from a fork
-  # or from Dependabot does not get them, so the job is skipped there. If a
-  # secret is missing otherwise, the job fails rather than pass untested.
+  # VERTEX_CREDENTIALS_JSON (a service-account key). It spends model budget, so
+  # it runs on pushes to main, when started by hand, and on a pull request from
+  # this repository that carries the `integration` label. If a secret is
+  # missing, the job fails rather than pass untested.
   cli-integration:
     name: CLI integration (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.uv }}, ${{ matrix.model }})
-    if: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'integration') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ matrix.os }}-latest
 
     strategy:

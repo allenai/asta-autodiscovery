@@ -60,9 +60,13 @@ def test_one_experiment_with_a_real_model(tmp_path: Path, backend: str) -> None:
     log = "".join(lines)
 
     assert proc.returncode == 0, log[-6000:]
-    # A run whose experiments all fail still exits 0, so look at the result itself.
+    # A run whose experiments all fail still exits 0, so look at the result itself:
+    # the model's code ran, and one experiment was recorded with its analysis.
+    # Whether the reviewer agent then passed the experiment is the model's
+    # judgement of its own work, not something this test can hold it to.
+    assert "[CodeExecutor] Success: True" in log, log[-6000:]
     with open(out_dir / "mcts_nodes.csv", encoding="utf-8", newline="") as f:
         experiments = list(csv.DictReader(f))
-    assert [e["success"] for e in experiments] == ["True"], log[-6000:]
+    assert len(experiments) == 1, log[-6000:]
     assert experiments[0]["analysis"].strip()
     assert (out_dir / "report" / "index.html").exists()

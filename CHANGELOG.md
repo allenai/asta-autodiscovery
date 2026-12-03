@@ -26,6 +26,8 @@ On 2.0.0 every experiment failed on Windows. Each cause is fixed:
   joins `PATH` and `PYTHONPATH` with the platform's separator. Experiment code
   installs a package with a command taken from the environment, where it used
   a shell script.
+- CSV column names are read as UTF-8. Read in Windows' default encoding, a
+  header such as `température` reached the model garbled.
 - The results CSV is written as UTF-8, and printing a character the console
   cannot encode no longer ends the run. Windows' default encoding cannot hold
   the symbols model text is full of (χ², ≥, →).
@@ -61,6 +63,12 @@ found no data and failed. They are now linked into each thread's directory.
 `matplotlib` is required as `>=3.10`, where it was pinned to 3.10.0. That
 release has no wheels for Python 3.14, so pip built it from source, and on
 Windows the result could not be imported.
+
+### Changed: `seaborn` is installed with the CLI
+
+Model-written plotting code often imports seaborn. The `process` sandbox
+already had it; `--backend local`, which runs cells in the CLI's own
+environment, did not, so those cells failed and had to be retried.
 
 ### Changed: the CLI deletes its working directory
 

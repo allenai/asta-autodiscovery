@@ -41,7 +41,9 @@ def _sniff_columns(path: Path) -> list[dict[str, str]] | None:
     if suffix not in (".csv", ".tsv"):
         return None
     try:
-        with open(path, newline="") as f:
+        # UTF-8 (with or without a BOM) rather than the platform default, which on
+        # Windows would garble non-ASCII column names.
+        with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             dialect = csv.Sniffer().sniff(f.read(8192))
             f.seek(0)
             reader = csv.reader(f, dialect)

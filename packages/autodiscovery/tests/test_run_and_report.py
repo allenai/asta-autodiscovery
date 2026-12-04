@@ -149,6 +149,24 @@ def test_report_carries_the_run_as_the_api_serves_it(tmp_path: Path, viewer: Pat
     assert run_data["run_metadata"]["datasets"][0]["name"] == "pets.csv"
 
 
+def test_report_reads_the_metadata_copy_in_out_dir(tmp_path: Path, viewer: Path) -> None:
+    """The CLI deletes the directory the run read its metadata from; out_dir keeps a copy."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "metadata.json").write_text(json.dumps({"name": "Pets"}), encoding="utf-8")
+    (out / "args.json").write_text(
+        json.dumps({"dataset_metadata": str(tmp_path / "deleted_work_dir" / "metadata.json")}),
+        encoding="utf-8",
+    )
+    (out / "mcts_nodes.json").write_text(
+        '[{"id": "node_0_0", "hypothesis": null, "success": true}]', encoding="utf-8"
+    )
+
+    run.generate_report(str(out))
+
+    assert _report_data(out / "report")["run"]["name"] == "Pets"
+
+
 def test_report_without_a_built_viewer_keeps_the_data(monkeypatch, tmp_path: Path) -> None:
     """A checkout that never built the viewer gets data.js and a pointer to the fix."""
     monkeypatch.setattr(report, "VIEWER_HTML", tmp_path / "missing" / "index.html")

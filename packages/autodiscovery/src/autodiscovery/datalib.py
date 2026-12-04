@@ -13,6 +13,7 @@ generated code opens.
 from __future__ import annotations
 
 import os
+import posixpath
 from collections import Counter, deque
 from dataclasses import asdict, dataclass, field
 
@@ -254,8 +255,11 @@ def store_key_prefix(path: str, store_root: str) -> str:
     Raises:
         ValueError: If ``path`` is not strictly under ``store_root``.
     """
-    root = os.path.normpath(store_root)
-    norm = os.path.normpath(path)
-    if os.path.commonpath([root, norm]) != root or norm == root:
+    # posixpath, not os.path: these are paths in the store and in the Linux
+    # sandbox, whatever machine the CLI runs on. os.path on Windows would turn
+    # the key's separators into backslashes.
+    root = posixpath.normpath(store_root)
+    norm = posixpath.normpath(path)
+    if posixpath.commonpath([root, norm]) != root or norm == root:
         raise ValueError(f"Data library directory {path!r} is not under {root!r}")
-    return f"{os.path.relpath(norm, root)}/"
+    return f"{posixpath.relpath(norm, root)}/"

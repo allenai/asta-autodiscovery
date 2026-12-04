@@ -330,7 +330,8 @@ def test_ipython_session_can_install_local_wheel_with_subprocess_pip(tmp_path: P
     code = (
         "import subprocess\n"
         "import sys\n"
-        f'subprocess.run([sys.executable, "-m", "pip", "install", "{wheel_path}"], check=True)\n'
+        # repr(): a Windows path is not valid inside a plain string literal.
+        f'subprocess.run([sys.executable, "-m", "pip", "install", {str(wheel_path)!r}], check=True)\n'
         f"import {package_name}\n"
         f'print("{package_name}")\n'
         f"print({package_name}.__version__)"

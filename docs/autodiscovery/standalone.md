@@ -11,7 +11,13 @@ pip install asta-autodiscovery
 ```
 
 This pulls in `asta-autodiscovery-modal` (sandboxed code execution) and
-`asta-code-execution` as transitive dependencies. Requires Python 3.13+.
+`asta-code-execution` as transitive dependencies. Requires Python 3.12+, on macOS,
+Linux or Windows. The default `process` backend builds its sandbox with Python's own
+`venv` and pip, and uses [uv](https://docs.astral.sh/uv/) instead, which is faster,
+when it is installed.
+
+If the `auto-discovery` command is not on PATH, or a managed machine blocks the
+launcher, run the same CLI as a module: `python -m autodiscovery.easy`.
 
 ## Selecting models
 
@@ -186,7 +192,7 @@ parameters, belief mode, execution backend, etc.).
 ## Publishing to PyPI
 
 Releases are cut from a git tag and published via the
-[`publish-to-pypi`](https://github.com/allenai/asta-autodiscovery/blob/main/.github/workflows/publish-to-pypi.yml)
+[`publish-to-pypi`](https://github.com/allenai/asta-autodiscovery/actions/workflows/publish-to-pypi.yml)
 workflow.
 
 Steps:

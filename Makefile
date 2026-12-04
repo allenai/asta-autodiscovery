@@ -1,4 +1,4 @@
-.PHONY: help dev dev-host check-model test lint lint-fix format type-check sync report-viewer adk-web \
+.PHONY: help dev dev-host check-model test test-integration lint lint-fix format type-check sync report-viewer adk-web \
         test-report-viewer serve-docs deploy-docs build-docker-compose build-ui modal-deploy \
         show-version set-version push-version-tag
 
@@ -27,6 +27,9 @@ PYTEST_ARGS ?=
 
 test: ## Run the test suite
 	uv run --all-packages --with-requirements api/requirements.txt python -m pytest $(PYTEST_ARGS)
+
+test-integration: ## Run the CLI end to end: stub model, plus a real one if AUTODISCOVERY_LIVE_MODEL is set
+	uv run --all-packages $(if $(wildcard .env),--env-file .env) python -m pytest integration_tests $(PYTEST_ARGS)
 
 # Code quality targets
 lint: ## Run Ruff lint + format checks (no changes)

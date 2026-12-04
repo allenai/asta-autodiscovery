@@ -10,12 +10,13 @@ from datetime import datetime
 from time import time
 
 from autodiscovery import datalib, llm
-from autodiscovery.agents import get_agents
+from autodiscovery.agents import check_code_execution, get_agents
 from autodiscovery.args import EMBEDDING_MODEL_ENV, MODEL_ENV, ArgParser
 from autodiscovery.beliefs import calculate_prior_and_posterior_beliefs
 from autodiscovery.dataset import (
     get_datasets_fpaths,
     get_load_dataset_experiment,
+    link_dataset,
     resolve_local_dataset_source,
 )
 from autodiscovery.future_utils import gather_completed_futures
@@ -445,17 +446,25 @@ def run_mcts(
         # For Modal sandbox, files are in GCS and will be mounted directly.
         # For local/process backends, ensure every dataset is reachable from
         # work_dir so that the sandbox (which chdir's there) can find files.
-        # We symlink anything that isn't already under work_dir.
+        # We link anything that isn't already under work_dir.
+        # The top-level entries of work_dir that hold the datasets.
+        linked_names = set()
         if backend != "modal":
+            abs_work_dir = os.path.abspath(work_dir)
             for dataset_fpath in dataset_paths:
                 # Resolve to the real file (handles the webstack's data/ layout).
                 abs_src = resolve_local_dataset_source(dataset_fpath)
-                # Skip if already inside work_dir (e.g. easy.py already symlinked)
-                if abs_src.startswith(os.path.abspath(work_dir) + os.sep):
+                # Skip if already inside work_dir (e.g. easy.py already linked it)
+                if abs_src.startswith(abs_work_dir + os.sep):
+                    linked_names.add(os.path.relpath(abs_src, abs_work_dir).split(os.sep)[0])
                     continue
                 dst = os.path.join(work_dir, os.path.basename(dataset_fpath))
                 if not os.path.lexists(dst):
-                    os.symlink(abs_src, dst)
+                    link_dataset(abs_src, dst)
+                linked_names.add(os.path.basename(dataset_fpath))
+            # Fail now, before any model call, if a cell cannot run here: a
+            # broken environment would otherwise fail every experiment in turn.
+            check_code_execution(backend, work_dir, timeout=code_timeout)
 
         base_agent_objs = None
         if n_threads <= 1:
@@ -755,6 +764,12 @@ def run_mcts(
                         thread_id = threading.get_ident()
                         thread_work_dir = os.path.join(work_dir, f"thread_{thread_id}")
                         os.makedirs(thread_work_dir, exist_ok=True)
+                        # Cells on this thread run in thread_work_dir, so the
+                        # datasets have to be there too.
+                        for name in sorted(linked_names):
+                            dst = os.path.join(thread_work_dir, name)
+                            if not os.path.lexists(dst):
+                                link_dataset(os.path.join(work_dir, name), dst)
                         thread_local.agent_objs = get_agents(  # noqa: B023
                             thread_work_dir,
                             model_name=model_name,

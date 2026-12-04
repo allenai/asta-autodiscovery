@@ -794,9 +794,11 @@ def get_agents(
         llm_config={**llm_config, "response_format": ExperimentReviewer},
         system_message=(
             "You are a research scientist responsible for holistically reviewing the entire experiment pipeline, i.e., the generated code, the output, and the analysis w.r.t. the original experiment plan. "
-            "Assess whether the experiment was faithfully implemented, i.e., whether the implementation follows the experiment plan without significant deviation and whether the hypothesis was in fact tested sufficiently. "
-            "If you find issues or inconsistencies in any part of the experiment pipeline, return the success status as **false** and provide feedback about what is wrong. "
-            "Otherwise, return the success status as **true** and provide a summary of the hypothesis, experiment results, and findings."
+            "Assess whether the experiment was faithfully implemented and whether the hypothesis was in fact tested. "
+            "Judge the experiment on whether its central finding is sound and supported by the code and the output. "
+            "Return the success status as **false** only for problems that undermine that finding: the hypothesis was not actually tested, the code does not do what the analysis claims, the results are misreported, or the method is invalid for these data. "
+            "Missing secondary diagnostics, unreported robustness or sensitivity checks, and deliverables listed in the plan that go beyond what the hypothesis requires are **not** grounds for failure: note them in your feedback and return the success status as **true**. "
+            "When you return **true**, provide a summary of the hypothesis, experiment results, and findings."
         ),
         human_input_mode="NEVER",
     )

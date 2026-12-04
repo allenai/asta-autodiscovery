@@ -8,6 +8,7 @@ stacks (work_dir/work_dir) and fails with FileNotFoundError.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 
@@ -71,4 +72,20 @@ def test_transform_and_working_dir_compose_to_absolute() -> None:
     working_dir = code_transform_working_dir("process", "work", None)
     transform = SimpleCodeBlockTransform(working_dir=working_dir)
     content = transform.apply_transform([{"content": json.dumps({"code": "pass"})}])[-1]["content"]
-    assert f"os.chdir('{os.path.abspath('work')}')" in content
+    assert f"os.chdir({os.path.abspath('work')!r})" in content
+
+
+def test_chdir_takes_a_windows_path_as_a_literal() -> None:
+    # A Windows path in a plain string literal is a syntax error ("\U" in
+    # C:\Users starts a unicode escape), which failed every cell on Windows.
+    path = r"C:\Users\someone\AppData\Local\Temp\autodiscovery_work_abc"
+    transform = SimpleCodeBlockTransform(working_dir=path)
+    content = transform.apply_transform([{"content": json.dumps({"code": "pass"})}])[-1]["content"]
+    code = content.removeprefix("```python\n").removesuffix("\n```")
+
+    chdir = next(
+        node
+        for node in ast.walk(ast.parse(code))
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "chdir"
+    )
+    assert ast.literal_eval(chdir.args[0]) == path

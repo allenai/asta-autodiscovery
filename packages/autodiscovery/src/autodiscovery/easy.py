@@ -24,11 +24,14 @@ import argparse
 import csv
 import json
 import os
+import shutil
+import sys
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
 
 from autodiscovery.args import add_model_arguments
+from autodiscovery.dataset import link_dataset
 from autodiscovery.llm import ModelError
 
 
@@ -38,7 +41,9 @@ def _sniff_columns(path: Path) -> list[dict[str, str]] | None:
     if suffix not in (".csv", ".tsv"):
         return None
     try:
-        with open(path, newline="") as f:
+        # UTF-8 (with or without a BOM) rather than the platform default, which on
+        # Windows would garble non-ASCII column names.
+        with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             dialect = csv.Sniffer().sniff(f.read(8192))
             f.seek(0)
             reader = csv.reader(f, dialect)
@@ -242,6 +247,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def cli_main(argv: list[str] | None = None) -> None:
     """Entry point: parse args, build metadata, and run the engine."""
+    # Never fail a run over printing a character the console or pipe cannot encode:
+    # piped or redirected output on Windows is cp1252, and model text is not.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -262,14 +273,38 @@ def cli_main(argv: list[str] | None = None) -> None:
     except ModelError as e:
         raise SystemExit(f"{parser.prog}: error: {e}") from e
 
-    # Create a working directory with symlinks to datasets + metadata.json.
-    # Symlinks let the sandbox (which chdir's to work_dir) find files by
-    # relative path without copying potentially large data.
+    # Create a working directory with links to datasets + metadata.json.
+    # Links let the sandbox (which chdir's to work_dir) find files by relative
+    # path without copying potentially large data; link_dataset copies only
+    # where the platform allows no link.
+    start_dir = os.getcwd()
     work_dir = tempfile.mkdtemp(prefix="autodiscovery_work_")
+    from autodiscovery.agents import CodeExecutionUnavailableError
+
+    try:
+        _run_in_work_dir(args, dataset_paths, work_dir)
+    except CodeExecutionUnavailableError as e:
+        raise SystemExit(f"{parser.prog}: error: {e}") from e
+    finally:
+        # The engine leaves deleting work_dir to its caller. It holds links to
+        # the data, or copies of it, and nothing in it outlives the run. The
+        # local backend can leave this process inside work_dir, and Windows
+        # will not delete a process's current directory.
+        os.chdir(start_dir)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        if os.path.exists(work_dir):
+            print(
+                f"Could not delete the working directory {work_dir}, which may hold "
+                "copies of the data. Please delete it."
+            )
+
+
+def _run_in_work_dir(args: argparse.Namespace, dataset_paths: list[Path], work_dir: str) -> None:
+    """Link the datasets into ``work_dir``, write the metadata and run the engine."""
     for p in dataset_paths:
         dst = os.path.join(work_dir, p.name)
         if not os.path.exists(dst):
-            os.symlink(str(p), dst)
+            link_dataset(str(p), dst)
 
     metadata = _build_metadata(
         name=args.name,
@@ -281,8 +316,15 @@ def cli_main(argv: list[str] | None = None) -> None:
         work_dir=work_dir,
     )
     metadata_path = os.path.join(work_dir, "metadata.json")
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+    # The engine reads the copy in work_dir, because it looks for the datasets
+    # beside the metadata file. The copy in out_dir outlives the working
+    # directory: `python -m autodiscovery.report <out_dir>` reads the run's
+    # name, description and datasets from it.
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for path in (metadata_path, os.path.join(out_dir, "metadata.json")):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
 
     print(f"Metadata written to {metadata_path}")
     print(f"Working directory: {work_dir}")
@@ -293,7 +335,7 @@ def cli_main(argv: list[str] | None = None) -> None:
     engine_args = Namespace(
         dataset_metadata=metadata_path,
         dataset_metadata_type="asta",
-        out_dir=os.path.abspath(args.out_dir),
+        out_dir=out_dir,
         work_dir=work_dir,
         n_experiments=args.n_experiments,
         model=args.model,

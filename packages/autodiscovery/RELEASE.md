@@ -28,13 +28,14 @@ Full notes: [CHANGELOG](https://github.com/allenai/asta-autodiscovery/blob/main/
 
 ## Installation
 
-Requires Python 3.13 or newer.
+Requires Python 3.12 or newer, on macOS, Linux or Windows.
 
 ```sh
 pip install asta-autodiscovery
 ```
 
-This installs the `auto-discovery` command-line tool.
+This installs the `auto-discovery` command-line tool. If a managed machine blocks
+the launcher, run the same CLI as `python -m autodiscovery.easy`.
 
 ## Quick start
 

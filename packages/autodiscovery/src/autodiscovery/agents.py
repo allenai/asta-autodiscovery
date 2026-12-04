@@ -3,6 +3,8 @@ import concurrent.futures
 import copy
 import json
 import os
+import tempfile
+import threading
 from typing import Any
 
 import autogen.agentchat.contrib.capabilities.transforms as transforms
@@ -416,6 +418,81 @@ def code_transform_working_dir(backend: str, work_dir: str, modal_working_dir: s
     return os.path.abspath(work_dir)
 
 
+_sandbox_venv_dir: tempfile.TemporaryDirectory[str] | None = None
+_sandbox_venv_lock = threading.Lock()
+
+
+def _process_sandbox_venv() -> str:
+    """Return the directory of the one sandbox venv this process's backends share.
+
+    A run makes a backend per worker thread per batch. Each building its own
+    venv meant installing numpy, pandas, scipy and the rest again every time,
+    which without uv is minutes of pip per build. The directory is deleted when
+    the process exits.
+    """
+    global _sandbox_venv_dir
+    with _sandbox_venv_lock:
+        if _sandbox_venv_dir is None:
+            _sandbox_venv_dir = tempfile.TemporaryDirectory(
+                prefix="process_sandbox_", ignore_cleanup_errors=True
+            )
+        return _sandbox_venv_dir.name
+
+
+def build_host_backend(backend: str, work_dir: str) -> _IPythonBackendAdapter:
+    """Return the sandbox for a backend that runs cells on this machine.
+
+    ``process`` runs each cell in an isolated venv in a subprocess. ``local``
+    uses the job's own Python environment, with no per-cell venv; it still runs
+    each cell in a child process (use_subprocess), which is what makes the
+    timeout enforceable, so the difference from ``process`` is only that the
+    cell sees the job's installed packages rather than a curated venv.
+    """
+    if backend == "process":
+        from code_execution import ProcessIPythonBackend
+
+        return _IPythonBackendAdapter(
+            ProcessIPythonBackend(cwd=work_dir, sandbox_venv_path=_process_sandbox_venv())
+        )
+    if backend == "local":
+        from code_execution import LocalIPythonBackend
+
+        return _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True)
+    raise ValueError(f"unknown code execution backend: {backend!r}")
+
+
+class CodeExecutionUnavailableError(RuntimeError):
+    """A trivial cell failed, so no experiment's code could run either."""
+
+
+def check_code_execution(backend: str, work_dir: str, *, timeout: float) -> None:
+    """Run one trivial cell exactly as experiment cells run, and raise if it fails.
+
+    Without this check, an environment that cannot run code (no way to build
+    the sandbox, say) fails each experiment in turn, and the search spends its
+    whole budget on failures.
+    """
+    transform = SimpleCodeBlockTransform(
+        working_dir=code_transform_working_dir(backend, work_dir, None)
+    )
+    probe = json.dumps({"code": "import matplotlib\nimport pandas\n"})
+    message = transform.apply_transform([{"content": probe}])[-1]
+    code = message["content"].removeprefix("```python\n").removesuffix("\n```")
+
+    hint = f"AutoDiscovery cannot run code with the {backend!r} backend on this machine"
+    try:
+        result = _run_async(build_host_backend(backend, work_dir).run_code(code, timeout))
+    except Exception as e:
+        raise CodeExecutionUnavailableError(f"{hint}: {type(e).__name__}: {e}") from e
+    if not result.success:
+        detail = (
+            f"{result.error.etype}: {result.error.evalue}\n{''.join(result.error.traceback)}"
+            if result.error
+            else (result.stderr or "the cell failed with no output")
+        )
+        raise CodeExecutionUnavailableError(f"{hint}. A trivial cell failed:\n{detail}")
+
+
 class SimpleCodeBlockTransform(transforms.MessageTransform):
     """Simple transform that extracts code from JSON and wraps it in markdown code blocks."""
 
@@ -436,7 +513,9 @@ class SimpleCodeBlockTransform(transforms.MessageTransform):
         # Prepend code to change to the working directory where data is mounted
         # This allows code to find files by their basename
         if self.working_dir:
-            chdir_code = f"import os\nos.chdir('{self.working_dir}')\n\n"
+            # repr() quotes the path as a Python literal: a Windows path such as
+            # C:\Users\... is not valid inside a plain string ("\U" is an escape).
+            chdir_code = f"import os\nos.chdir({self.working_dir!r})\n\n"
             code = chdir_code + code
 
         # Wrap in markdown code blocks
@@ -539,6 +618,31 @@ def get_llm_config(
     return {"config_list": [entry], "cache_seed": None}
 
 
+def install_helper_code(backend: str) -> str:
+    """Return the Python source of the ``install(package)`` helper for ``backend``.
+
+    The programmer agent is told to define it in a cell that needs a package
+    the environment lacks.
+    """
+    if backend == "process":
+        # The process backend gives each cell a command that installs into a
+        # per-cell temp directory: a JSON list in the environment, run without
+        # a shell, so it works the same on Windows.
+        from code_execution.process_backend import INSTALL_COMMAND_ENV
+
+        return f"""\nimport json
+import os
+import subprocess
+
+def install(package):
+    subprocess.check_call([*json.loads(os.environ["{INSTALL_COMMAND_ENV}"]), package])\n\n\n"""
+    return """\nimport subprocess
+import sys
+
+def install(package):
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", package])\n\n\n"""
+
+
 def get_agents(
     work_dir,
     *,
@@ -634,19 +738,7 @@ def get_agents(
         human_input_mode="NEVER",
     )
 
-    if backend == "process":
-        # The process backend places an `install-package` script on PATH
-        # that installs into a per-cell temp directory via uv.
-        install_snippet = """\nimport subprocess
-
-def install(package):
-    subprocess.check_call(["install-package", package])\n\n\n"""
-    else:
-        install_snippet = """\nimport subprocess
-import sys
-
-def install(package):
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", package])\n\n\n"""
+    install_snippet = install_helper_code(backend)
 
     # Experiment Programmer
     experiment_programmer = ConversableAgent(
@@ -810,35 +902,14 @@ def install(package):
             f"Using Modal sandbox with bucket gs://{bucket_name}/{key_prefix} mounted at {modal_mount_path}"
         )
         print(f"Working directory will be: {modal_working_dir}")
-    elif backend == "process":
-        # Use isolated subprocess for code execution
-        from code_execution import ProcessIPythonBackend
-
-        process_backend = ProcessIPythonBackend(cwd=work_dir)
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(process_backend),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using process backend with work_dir: {work_dir}")
-    elif backend == "local":
-        # Local: the job's own Python environment, with no per-cell venv.
-        # It still runs each cell in a child process (use_subprocess), which is
-        # what LocalCommandLineCodeExecutor used to give us and what makes the
-        # timeout enforceable; the difference from `process` is only that the
-        # cell sees the job's installed packages rather than a curated venv.
-        from code_execution import LocalIPythonBackend
-
-        executor = SandboxCodeExecutor(
-            _IPythonBackendAdapter(LocalIPythonBackend(cwd=work_dir), use_subprocess=True),
-            timeout=code_timeout,
-            vision_model=vision_model,
-            usage_tracker=usage_tracker,
-        )
-        print(f"Using local backend with work_dir: {work_dir}")
     else:
-        raise ValueError(f"unknown code execution backend: {backend!r}")
+        executor = SandboxCodeExecutor(
+            build_host_backend(backend, work_dir),
+            timeout=code_timeout,
+            vision_model=vision_model,
+            usage_tracker=usage_tracker,
+        )
+        print(f"Using {backend} backend with work_dir: {work_dir}")
 
     # Create an agent with code executor configuration.
     code_executor = ConversableAgent(

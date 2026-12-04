@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from code_execution import ProcessIPythonBackend
+from code_execution import ProcessIPythonBackend, process_backend
 
 
 @pytest.fixture
@@ -72,10 +72,10 @@ def test_pip_install_does_not_affect_subsequent_cells(tmp_path: Path) -> None:
         sandbox_venv_path=str(tmp_path / "sandbox_venv"),
         packages=[],
     )
-    # Install a small package in one cell via the install-package script
+    # Install a small package in one cell with the command cells are given
     result = backend.run_cell(
-        "import subprocess\n"
-        "subprocess.check_call(['install-package', 'six'])\n"
+        "import json, os, subprocess\n"
+        "subprocess.check_call([*json.loads(os.environ['CODE_EXECUTION_INSTALL_COMMAND']), 'six'])\n"
         "import six\n"
         "print(six.__version__)"
     )
@@ -119,3 +119,46 @@ def test_explicit_env_overrides_the_inherited_value(
 
     assert result["success"] is True
     assert "dummy-explicit" in result["stdout"]
+
+
+def test_venv_layout_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_backend, "_WINDOWS", True)
+    venv = Path("venv")
+    assert process_backend._venv_python(venv) == venv / "Scripts" / "python.exe"
+
+
+def test_venv_layout_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_backend, "_WINDOWS", False)
+    venv = Path("venv")
+    assert process_backend._venv_python(venv) == venv / "bin" / "python"
+
+
+def test_find_uv_falls_back_to_the_uv_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv = tmp_path / "uv"
+    uv.write_text("")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("UV", str(uv))
+    assert process_backend._find_uv() == str(uv)
+
+
+def test_find_uv_without_uv(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("UV", raising=False)
+    assert process_backend._find_uv() is None
+
+
+def test_works_without_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no uv, the sandbox is a standard-library venv and installs use its pip."""
+    monkeypatch.setattr(process_backend, "_find_uv", lambda: None)
+    backend = ProcessIPythonBackend(sandbox_venv_path=str(tmp_path / "venv"), packages=[])
+    result = backend.run_cell(
+        "import json, os, subprocess\n"
+        "subprocess.check_call([*json.loads(os.environ['CODE_EXECUTION_INSTALL_COMMAND']), 'six'])\n"
+        "import six\n"
+        "print('six', six.__version__)"
+    )
+    assert result["success"] is True, result
+    assert "six" in result["stdout"]
+    assert not (tmp_path / "venv" / "pyvenv.cfg").read_text().count("uv =")

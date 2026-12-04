@@ -1,5 +1,7 @@
+import errno
 import json
 import os
+import shutil
 
 from autodiscovery.datalib import describe as describe_datalib
 from autodiscovery.utils import fetch_from_s3
@@ -176,6 +178,49 @@ def resolve_local_dataset_source(dataset_fpath: str) -> str:
         if os.path.exists(alt_src):
             return alt_src
     return abs_src
+
+
+# A link of this type is not available here (no privilege, not supported by the
+# filesystem, another volume), as opposed to a real failure, which should
+# propagate. EINVAL is what Python reports for a Windows error that has no errno
+# of its own, which covers a filesystem without links (exFAT, a network share)
+# and a cloud-only file; a copy is the right answer to those too.
+_NO_SYMLINK_ERRNOS = {errno.EPERM, errno.EACCES, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+_NO_HARDLINK_ERRNOS = {*_NO_SYMLINK_ERRNOS, errno.EXDEV, errno.EMLINK}
+_ERROR_PRIVILEGE_NOT_HELD = 1314  # Windows, without Developer Mode or admin rights
+
+
+def link_dataset(src: str, dst: str) -> None:
+    """Make the dataset at ``src`` reachable at ``dst`` in a run's working directory.
+
+    A symlink first, so nothing is copied. Windows refuses symlinks without
+    Developer Mode or an administrator token, so fall back to a hard link (a
+    file on the same volume), and copy as a last resort. A copy lives only as
+    long as the working directory, which the CLI deletes when the run ends.
+    Any other error is raised.
+    """
+    is_dir = os.path.isdir(src)
+    try:
+        os.symlink(src, dst, target_is_directory=is_dir)
+        return
+    except OSError as e:
+        unavailable = getattr(e, "winerror", None) == _ERROR_PRIVILEGE_NOT_HELD
+        if not unavailable and e.errno not in _NO_SYMLINK_ERRNOS:
+            raise
+        reason = e
+    if not is_dir:
+        try:
+            os.link(src, dst)
+            return
+        except OSError as e:
+            if e.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            reason = e
+    print(f"Could not link {src} into the working directory ({reason}); copying it there instead.")
+    if is_dir:
+        shutil.copytree(src, dst)
+    else:
+        shutil.copy2(src, dst)
 
 
 def get_datasets_fpaths(dataset_metadata: str, is_blade=False) -> (list, str):

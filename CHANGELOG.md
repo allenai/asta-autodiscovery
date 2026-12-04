@@ -7,6 +7,89 @@ All notable changes to the published packages — [`asta-autodiscovery`][pypi]
 
 [pypi]: https://pypi.org/project/asta-autodiscovery/
 
+## 2.0.1
+
+**The `auto-discovery` CLI now runs on Windows.** No command line needs to
+change.
+
+### Fixed: the CLI runs on Windows
+
+On 2.0.0 every experiment failed on Windows. Each cause is fixed:
+
+- Datasets are linked into the working directory with a symlink, then a hard
+  link, then a copy. Windows refuses symlinks without Developer Mode or an
+  administrator token, and 2.0.0 stopped there with `WinError 1314`.
+- The working-directory path at the top of each code cell is written as a
+  Python literal. A path such as `C:\Users\...` was a syntax error in every
+  cell.
+- The `process` backend finds its sandbox's Python in `Scripts\python.exe` and
+  joins `PATH` and `PYTHONPATH` with the platform's separator. Experiment code
+  installs a package with a command taken from the environment, where it used
+  a shell script.
+- CSV column names are read as UTF-8. Read in Windows' default encoding, a
+  header such as `température` reached the model garbled.
+- The results CSV is written as UTF-8, and printing a character the console
+  cannot encode no longer ends the run. Windows' default encoding cannot hold
+  the symbols model text is full of (χ², ≥, →).
+
+If the `auto-discovery` launcher is blocked on a managed machine, run the same
+CLI as `python -m autodiscovery.easy`.
+
+### Fixed: the `process` backend no longer needs uv
+
+Without [uv](https://docs.astral.sh/uv/) the sandbox is built with Python's own
+`venv` and pip. 2.0.0 failed every experiment with `uv is required for
+ProcessIPythonBackend`, and the run carried on. uv is still used when it is
+installed, because it is faster, and it is found when the CLI was started by
+`uv run` or `uv tool run` even if it is not on `PATH`.
+
+`--backend process` and `--backend local` also run one trivial cell before the
+first model call, and the run stops with the error if it fails. On 2.0.0 a run
+on a machine that could not run code carried on, and each failure was recorded
+as an experiment until the budget was spent.
+
+A run now builds one sandbox. 2.0.0 built a new one, installing numpy, pandas,
+scipy and the rest, for every worker thread of every batch.
+
+### Fixed: with more than one thread, cells could not find the data
+
+`--n_threads` and `--batch_size` both default to 2, and each worker thread runs
+its cells in a directory of its own. The datasets were linked only into the
+directory the first cell ran in, so on every platform the cells of later batches
+found no data and failed. They are now linked into each thread's directory.
+
+### Changed: Python 3.12 is supported
+
+`requires-python` is `>=3.12` for the published packages, where it was `>=3.13`.
+
+### Fixed: installing on Python 3.14
+
+`matplotlib` is required as `>=3.10`, where it was pinned to 3.10.0. That
+release has no wheels for Python 3.14, so pip built it from source, and on
+Windows the result could not be imported.
+
+### Changed: `seaborn` is installed with the CLI
+
+Model-written plotting code often imports seaborn. The `process` sandbox
+already had it; `--backend local`, which runs cells in the CLI's own
+environment, did not, so those cells failed and had to be retried.
+
+### Changed: the CLI deletes its working directory
+
+The temporary directory holding the dataset links, or copies, is removed when
+the run ends. 2.0.0 left it in the system temp directory. Files that experiment
+code wrote there go with it.
+The run's `metadata.json` is also written to `<out_dir>`,
+so `python -m autodiscovery.report <out_dir>` still finds the run's name,
+description and datasets afterwards.
+
+### Removed: the `install-package` script in the `process` sandbox
+
+Experiment code installs a package with the command in the
+`CODE_EXECUTION_INSTALL_COMMAND` environment variable, which needs no shell.
+The `install-package` shell script that 2.0.0 put on a cell's `PATH` is gone;
+the prompt no longer mentioned it and it could not work on Windows.
+
 ## 2.0.0
 
 **Every run must now name its model.** A command line that relied on the 1.x

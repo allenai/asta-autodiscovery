@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -73,12 +74,60 @@ if __name__ == "__main__":
 """
 
 
-def _find_uv() -> str:
-    """Return path to the ``uv`` binary, or raise if not found."""
-    uv = shutil.which("uv")
-    if uv is None:
-        raise RuntimeError("uv is required for ProcessIPythonBackend but was not found on PATH")
-    return uv
+_WINDOWS = os.name == "nt"
+
+# Experiment code installs a package by running this command (a JSON list) with
+# the package name appended. It is run without a shell, so it works the same on
+# Windows.
+INSTALL_COMMAND_ENV = "CODE_EXECUTION_INSTALL_COMMAND"
+
+# Records what a sandbox venv was built with, so a venv shared by several
+# backends is built once.
+_SANDBOX_MARKER = ".code-execution-sandbox.json"
+_SANDBOX_LOCK = threading.Lock()
+
+
+def _find_uv() -> str | None:
+    """Return the path to ``uv`` if it is installed, else None.
+
+    ``uv run`` and ``uv tool run`` set ``UV`` to the binary they were started
+    from, which finds uv even when it is not on PATH.
+    """
+    uv = shutil.which("uv") or os.environ.get("UV")
+    return uv if uv and os.path.exists(uv) else None
+
+
+def _venv_bin(venv_path: Path) -> Path:
+    """Return a venv's scripts directory: ``Scripts`` on Windows, ``bin`` elsewhere."""
+    return venv_path / ("Scripts" if _WINDOWS else "bin")
+
+
+def _venv_python(venv_path: Path) -> Path:
+    """Return the path to a venv's Python interpreter."""
+    return _venv_bin(venv_path) / ("python.exe" if _WINDOWS else "python")
+
+
+def _pip_install(uv: str | None, python_bin: Path) -> list[str]:
+    """Return the command that installs packages into the venv of ``python_bin``.
+
+    uv when it is installed, because it is much faster; otherwise the venv's own
+    pip, so the backend needs nothing beyond Python itself.
+    """
+    if uv:
+        return [uv, "pip", "install", "--python", str(python_bin)]
+    return [str(python_bin), "-m", "pip", "install", "--disable-pip-version-check"]
+
+
+def _run(command: list[str]) -> None:
+    """Run a setup command; on failure, raise with the command's own error output."""
+    # errors="replace": the output is in whatever encoding the tool chose, and a
+    # byte the locale codec rejects must not hide the real failure.
+    proc = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    if proc.returncode != 0:
+        output = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(
+            f"Setting up the process backend's sandbox failed: {' '.join(command)}\n{output}"
+        )
 
 
 # TODO: Transplant this implementation onto asta_sandbox.SandboxBase (making run_cell
@@ -92,7 +141,7 @@ class ProcessIPythonBackend:
     Each backend instance lazily creates a *base sandbox venv* with a curated
     set of packages (mirroring the Modal sandbox image).  Individual
     ``run_cell`` invocations get a per-process temporary directory so that any
-    ``uv pip install`` executed by experiment code does **not** mutate the
+    ``pip install`` executed by experiment code does **not** mutate the
     base venv.
     """
 
@@ -112,6 +161,7 @@ class ProcessIPythonBackend:
             Path(sandbox_venv_path) if sandbox_venv_path else None
         )
         self._sandbox_ready = False
+        self._uv: str | None = None
         self._owned_venv_dir: tempfile.TemporaryDirectory[str] | None = None
 
     # -- lazy venv setup -----------------------------------------------------
@@ -120,7 +170,11 @@ class ProcessIPythonBackend:
         """Create the base sandbox venv if it doesn't already exist."""
         if self._sandbox_ready and self._sandbox_venv_path is not None:
             return self._sandbox_venv_path
+        # One build at a time: backends on several threads may share a venv.
+        with _SANDBOX_LOCK:
+            return self._build_sandbox()
 
+    def _build_sandbox(self) -> Path:
         uv = _find_uv()
 
         if self._sandbox_venv_path is None:
@@ -128,24 +182,7 @@ class ProcessIPythonBackend:
             self._sandbox_venv_path = Path(self._owned_venv_dir.name)
 
         venv_path = self._sandbox_venv_path
-        python_bin = venv_path / "bin" / "python"
-
-        if not python_bin.exists():
-            subprocess.run(
-                [uv, "venv", str(venv_path), "--seed", "--python", sys.executable],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-
-        # Install curated packages
-        if self._packages:
-            subprocess.run(
-                [uv, "pip", "install", "--python", str(python_bin), *self._packages],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+        python_bin = _venv_python(venv_path)
 
         # Install code_execution package so the sandbox runner can import it.
         code_exec_pkg = Path(__file__).resolve().parent.parent.parent
@@ -156,13 +193,31 @@ class ProcessIPythonBackend:
             # Running from pip-installed cli
             version = importlib.metadata.version("asta-code-execution")
             install_spec = [f"asta-code-execution=={version}"]
-        subprocess.run(
-            [uv, "pip", "install", "--python", str(python_bin), *install_spec],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
 
+        # A venv another backend already built with the same contents is ready.
+        marker = venv_path / _SANDBOX_MARKER
+        built_with = json.dumps({"packages": self._packages, "code_execution": install_spec})
+        if python_bin.exists() and marker.is_file() and marker.read_text() == built_with:
+            self._uv = uv
+            self._sandbox_ready = True
+            return venv_path
+
+        if not python_bin.exists():
+            if uv:
+                _run([uv, "venv", str(venv_path), "--seed", "--python", sys.executable])
+            else:
+                _run([sys.executable, "-m", "venv", str(venv_path)])
+
+        install = _pip_install(uv, python_bin)
+
+        # Install curated packages
+        if self._packages:
+            _run([*install, *self._packages])
+
+        _run([*install, *install_spec])
+        marker.write_text(built_with)
+
+        self._uv = uv
         self._sandbox_ready = True
         return venv_path
 
@@ -170,7 +225,7 @@ class ProcessIPythonBackend:
     def sandbox_python(self) -> str:
         """Return the path to the sandbox venv's Python interpreter."""
         venv = self._ensure_sandbox()
-        return str(venv / "bin" / "python")
+        return str(_venv_python(venv))
 
     # -- cell execution ------------------------------------------------------
 
@@ -185,7 +240,7 @@ class ProcessIPythonBackend:
     ) -> dict[str, Any]:
         """Execute a code cell in an isolated subprocess and return normalized outputs."""
         venv_path = self._ensure_sandbox()
-        python_bin = str(venv_path / "bin" / "python")
+        python_bin = str(_venv_python(venv_path))
 
         payload = {
             "code_str": code_str,
@@ -200,8 +255,8 @@ class ProcessIPythonBackend:
             child_env.update(self._env)
 
         # Per-cell temp directory for any packages installed by experiment code.
-        # An `install-package` script on PATH installs into this directory
-        # via `uv pip install --target`, keeping the base sandbox venv clean.
+        # The command in INSTALL_COMMAND_ENV installs into this directory with
+        # `pip install --target`, keeping the base sandbox venv clean.
         cell_tmp = tempfile.mkdtemp(prefix="cell_pkgs_")
         try:
             cell_install_dir = os.path.join(cell_tmp, "lib")
@@ -209,24 +264,17 @@ class ProcessIPythonBackend:
 
             existing_pp = child_env.get("PYTHONPATH", "")
             child_env["PYTHONPATH"] = (
-                f"{cell_install_dir}:{existing_pp}" if existing_pp else cell_install_dir
+                f"{cell_install_dir}{os.pathsep}{existing_pp}" if existing_pp else cell_install_dir
             )
 
-            # Create an install-package script that experiment code calls
-            # to install packages into the per-process temp directory.
-            script_dir = os.path.join(cell_tmp, "bin")
-            os.makedirs(script_dir, exist_ok=True)
-            real_uv = _find_uv()
-            script_path = os.path.join(script_dir, "install-package")
-            with open(script_path, "w") as f:
-                f.write(f"""#!/bin/sh
-# Install a Python package into the per-process temp directory.
-exec "{real_uv}" pip install --target "{cell_install_dir}" --quiet "$@"
-""")
-            os.chmod(script_path, 0o755)
+            install = _pip_install(self._uv, Path(python_bin))
+            child_env[INSTALL_COMMAND_ENV] = json.dumps(
+                [*install, "--target", cell_install_dir, "--quiet"]
+            )
 
-            venv_bin = str(venv_path / "bin")
-            child_env["PATH"] = f"{script_dir}:{venv_bin}:{child_env.get('PATH', '')}"
+            child_env["PATH"] = os.pathsep.join(
+                [str(_venv_bin(venv_path)), child_env.get("PATH", "")]
+            )
             child_env["VIRTUAL_ENV"] = str(venv_path)
 
             try:
@@ -235,6 +283,7 @@ exec "{real_uv}" pip install --target "{cell_install_dir}" --quiet "$@"
                     input=json.dumps(payload),
                     capture_output=True,
                     text=True,
+                    errors="replace",
                     timeout=timeout_s,
                     cwd=self._cwd,
                     env=child_env,

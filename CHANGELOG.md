@@ -83,6 +83,21 @@ The run's `metadata.json` is also written to `<out_dir>`,
 so `python -m autodiscovery.report <out_dir>` still finds the run's name,
 description and datasets afterwards.
 
+### Changed: the reviewer fails an experiment only when its main result is unsound
+
+The experiment reviewer used to reject an experiment for any gap it found, such
+as a missing secondary diagnostic. It now
+fails an experiment only when the hypothesis was not tested, the code does not
+do what the analysis claims, the results are misreported, or the method is
+invalid. Other gaps go in its feedback and the experiment is kept.
+
+### Changed: `asta-autodiscovery` requires `asta-code-execution` 2.0.1 or later
+
+The two are released together and 2.0.1 of one does not work with 2.0.0 of the
+other. Without the bound, `pip install --upgrade asta-autodiscovery` kept an
+installed `asta-code-execution` 2.0.0, and the `process` backend failed to
+start.
+
 ### Removed: the `install-package` script in the `process` sandbox
 
 Experiment code installs a package with the command in the

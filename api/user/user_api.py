@@ -1,6 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
 from utils.auth import get_auth_provider, requires_auth
-from utils.credits import credits_enabled, get_cached_user_credits
+from utils.credits_backend import get_credits_backend
 
 # Import autodiscovery_jobs when available
 try:
@@ -55,12 +55,16 @@ def create() -> Blueprint:
         ``credits`` is ``null`` when credit tracking is disabled.
         """
         user_id = request.user.get("sub")
-        if not credits_enabled():
+        backend = get_credits_backend()
+        if backend.name == "none":
             return jsonify({"credits": None}), 200
 
         try:
             job_manager = get_job_manager()
-            user_credits = get_cached_user_credits(userid=user_id, config=job_manager.config)
+            auth_token = (request.headers.get("Authorization", "") or "").split()[-1:] or [None]
+            user_credits = backend.balance(user_id, auth_token[0], job_manager.config)
+            if user_credits is None:
+                return jsonify({"credits": None}), 200
 
             return jsonify(
                 {

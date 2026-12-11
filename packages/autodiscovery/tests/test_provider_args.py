@@ -159,6 +159,28 @@ def test_max_n_is_capped_per_provider() -> None:
     # cap, dedupe's 10 merge votes error rather than splitting into 8 + 2.
     assert max_n("github_copilot/gpt-5.4") == 8
     assert max_n("github_copilot/gpt-4.1") == 8
+    # gpt-6.2 rejects n at all, n=1 included, though litellm lists it.
+    assert max_n("openai/gpt-6.2-astra") == 1
+    assert max_n("azure/gpt-6.2-sol") == 1
+
+
+def test_a_batch_of_one_leaves_n_out_of_the_request(monkeypatch) -> None:
+    """A model that rejects ``n`` gets one request per sample, none carrying it."""
+    from types import SimpleNamespace
+
+    from autodiscovery import llm, utils
+
+    sent = []
+
+    def fake_complete(model, messages, **kwargs):
+        sent.append(kwargs)
+        message = SimpleNamespace(content='{"ok": true}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    samples = utils.query_llm([{"role": "user", "content": "hi"}], 3, "openai/gpt-6.2-astra")
+    assert len(samples) == 3
+    assert len(sent) == 3 and all("n" not in kwargs for kwargs in sent)
 
 
 def test_minimal_reasoning_effort_uses_the_registry_not_a_name_prefix() -> None:

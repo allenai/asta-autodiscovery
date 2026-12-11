@@ -211,6 +211,12 @@ def max_n(model: str) -> int | None:
         # Without this, anything above 8 errors instead of batching -- notably
         # dedupe, which asks for 10 merge votes.
         return 8
+    if provider in (OPENAI, AZURE) and model.partition("/")[2].startswith("gpt-6.2"):
+        # Measured: gpt-6.2 rejects ``n`` outright, n=1 included ("Unsupported
+        # parameter: 'n' is not supported with this model"), while litellm lists
+        # it as supported. A cap of 1 makes query_llm send one request per sample
+        # and leave ``n`` out. gpt-6 itself accepts ``n``.
+        return 1
     info = model_info(model)
     if provider in (OPENAI, AZURE) and info and info.get("supports_reasoning"):
         return 8

@@ -72,7 +72,11 @@ def query_llm(
     def _call(batch_n: int):
         if debug_requests:
             print(f"[query_llm] sending request (n={batch_n})")
-        return llm.complete(model, messages, n=batch_n, **kwargs)
+        # n=1 is the default everywhere, and leaving it out is what lets a model
+        # that rejects ``n`` be called at all.
+        if batch_n > 1:
+            return llm.complete(model, messages, n=batch_n, **kwargs)
+        return llm.complete(model, messages, **kwargs)
 
     if len(batch_sizes) == 1:
         response_items = [(batch_sizes[0], _call(batch_sizes[0]))]

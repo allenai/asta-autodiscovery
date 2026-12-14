@@ -111,10 +111,10 @@ class InsufficientCreditsError(Exception):
         message: Descriptive error message
     """
 
-    def __init__(self, requested: int, available: int):
+    def __init__(self, requested: int, available: int, message: str | None = None):
         self.requested = requested
         self.available = available
-        self.message = (
+        self.message = message or (
             f"Insufficient credits: requested {requested}, but only {available} available"
         )
         super().__init__(self.message)

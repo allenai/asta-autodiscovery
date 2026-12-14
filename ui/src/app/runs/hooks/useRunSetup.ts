@@ -9,6 +9,11 @@ import { getUserApi, type DatalibDirFromApi, type DatalibScope } from '@/api/Use
 import { getRunFromApi, getRunDetailsFromApi } from '@/types/Run';
 import { uploadDatasetFile, type UploadTarget } from '@/api/datasetUpload';
 import { PRELOADED_DATASETS } from '@/runs/utils/preloadedDatasets';
+import {
+    creditsForExperiments,
+    freeExperimentsPerRun,
+    maxExperimentsForCredits,
+} from '@/utils/credits';
 
 // Matches DEFAULT_EXPERIMENT_LIMIT in api/utils/credits.py; the budget cap when credits are disabled
 const MAX_EXPERIMENTS_PER_RUN = 500;
@@ -118,7 +123,21 @@ export function useRunSetup({ runid, onSubmitSuccess, debounceSaveMs = 3000 }: U
     }, [selectedIds, preloadedDescs, hasAi1Permission]);
 
     const creditsAvailable = credits?.available ?? 0;
-    const maxExperiments = creditsEnabled ? creditsAvailable : MAX_EXPERIMENTS_PER_RUN;
+    const experimentsPerCredit = credits?.experiments_per_credit ?? 1;
+    // Set when the credits backend could not identify the viewer; no runs until it can.
+    const creditsAccountError = (creditsEnabled && credits?.account_error) || null;
+    const outOfCredits = creditsEnabled && !creditsAccountError && creditsAvailable <= 0;
+    const maxExperiments = creditsEnabled
+        ? Math.min(
+              maxExperimentsForCredits(creditsAvailable, experimentsPerCredit),
+              MAX_EXPERIMENTS_PER_RUN
+          )
+        : MAX_EXPERIMENTS_PER_RUN;
+    const budgetError = creditsAccountError
+        ? 'Your credits could not be loaded'
+        : outOfCredits
+          ? 'You have no credits left'
+          : `Must be between 1 and ${maxExperiments}`;
 
     // Get max file size from the run
     const maxFileSize = viewerRuns?.[runid]?.maxFileSize || null;
@@ -679,7 +698,7 @@ export function useRunSetup({ runid, onSubmitSuccess, debounceSaveMs = 3000 }: U
         if (isNaN(num) || num < 1 || num > maxExperiments) {
             setFieldErrors((prev) => ({
                 ...prev,
-                nExperiments: `Must be between 1 and ${maxExperiments}`,
+                nExperiments: budgetError,
             }));
         } else {
             updateSettings('nExperiments', num);
@@ -721,7 +740,7 @@ export function useRunSetup({ runid, onSubmitSuccess, debounceSaveMs = 3000 }: U
             settings.nExperiments < 1 ||
             settings.nExperiments > maxExperiments
         ) {
-            errors.nExperiments = `Must be between 1 and ${maxExperiments}`;
+            errors.nExperiments = budgetError;
         }
 
         // Check the object keys directly
@@ -829,6 +848,14 @@ export function useRunSetup({ runid, onSubmitSuccess, debounceSaveMs = 3000 }: U
         // Computed values
         creditsAvailable,
         creditsEnabled,
+        creditsAfterRun:
+            creditsAvailable -
+            creditsForExperiments(Number(settings.nExperiments) || 0, experimentsPerCredit),
+        experimentsPerCredit,
+        freeExperiments: freeExperimentsPerRun(experimentsPerCredit),
+        outOfCredits,
+        creditsAccountError,
+        moreCreditsUrl: credits?.more_credits_url ?? null,
 
         // Dataset upload state
         fileUploads,

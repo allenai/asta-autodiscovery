@@ -1,6 +1,6 @@
 """Responses from the run-submit endpoint, and what it hands the job."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -64,3 +64,69 @@ def test_a_stored_warmstart_path_is_not_passed_to_the_job(client, tmp_path):
     run_job.assert_called_once()
     assert "warmstart_experiments" not in run_job.call_args.kwargs
     assert run_job.call_args.kwargs["n_warmstart"] == 2
+
+
+def test_a_run_is_submitted_only_once(client, tmp_path):
+    """A second submit of a started run is refused, so it neither relaunches nor re-holds."""
+    manager = JobManager()
+    manager.create_job("local", "run-1")
+    (tmp_path / "data.csv").write_text("a\n1\n")
+    manager.upload_dataset("local", "run-1", str(tmp_path / "data.csv"))
+    manager.upload_metadata(
+        "local", "run-1", {"name": "Once", "datasets": [{"name": "data.csv"}], "n_experiments": 4}
+    )
+
+    with patch.object(JobManager, "run_job", return_value="exec-1") as run_job:
+        first = client.post("/api/runs/submit", json={"runid": "run-1"})
+        second = client.post("/api/runs/submit", json={"runid": "run-1"})
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    run_job.assert_called_once()
+
+
+def _submittable(tmp_path, runid="run-1"):
+    manager = JobManager()
+    manager.create_job("local", runid)
+    (tmp_path / "data.csv").write_text("a\n1\n")
+    manager.upload_dataset("local", runid, str(tmp_path / "data.csv"))
+    manager.upload_metadata(
+        "local", runid, {"name": "Paid", "datasets": [{"name": "data.csv"}], "n_experiments": 25}
+    )
+
+
+def test_a_held_run_is_indexed_for_settlement(client, tmp_path):
+    """The settlement sweep finds a run's hold through the index, not by reading every run."""
+    from autodiscovery_jobs.persistence import list_credit_hold_index
+    from utils.credits_backend import Reservation
+
+    _submittable(tmp_path)
+    backend = MagicMock(name="asta")
+    backend.reserve.return_value = Reservation("r-1", 3, "asta")
+
+    with (
+        patch.object(runs_api, "get_credits_backend", return_value=backend),
+        patch.object(JobManager, "run_job", return_value="exec-1"),
+    ):
+        response = client.post("/api/runs/submit", json={"runid": "run-1"})
+
+    assert response.status_code == 200
+    assert [e["runid"] for e in list_credit_hold_index()] == ["run-1"]
+
+
+def test_an_unrecognized_credits_account_is_a_403_with_the_reason(client, tmp_path):
+    from utils.credits_backend import CreditsAccountError
+
+    _submittable(tmp_path)
+    backend = MagicMock(name="asta")
+    backend.reserve.side_effect = CreditsAccountError("resolve 401", user_message="Sign in to Asta")
+
+    with (
+        patch.object(runs_api, "get_credits_backend", return_value=backend),
+        patch.object(JobManager, "run_job") as run_job,
+    ):
+        response = client.post("/api/runs/submit", json={"runid": "run-1"})
+
+    assert response.status_code == 403
+    assert response.get_json()["error"] == "Sign in to Asta"
+    run_job.assert_not_called()

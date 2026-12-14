@@ -22,7 +22,15 @@ from utils.credits import (
     get_job_stats,
     validate_experiment_count,
 )
-from utils.credits_backend import CreditsBackendError, get_credits_backend, settle_run
+from utils.credits_backend import (
+    CreditsAccountError,
+    CreditsBackendError,
+    caller_credentials,
+    get_credits_backend,
+    record_hold,
+    settle_if_finished,
+    settle_run,
+)
 from utils.experiments import ExperimentTree
 from werkzeug.exceptions import BadRequest
 
@@ -549,6 +557,7 @@ def create() -> Blueprint:
             except Exception as e:
                 current_app.logger.error(f"Failed to refresh run status for {req.runid}: {e}")
                 run_details = get_run_details(req.userid, req.runid)
+            settle_if_finished(req.userid, req.runid, run_details, manager.config)
 
             # Get job stats
             try:
@@ -988,6 +997,12 @@ def create() -> Blueprint:
             if not metadata:
                 raise BadRequest("Run metadata not found. Please save run configuration first.")
 
+            # A run starts once. A second submit would launch a second job and hold
+            # credits again for the same run.
+            existing = get_run_details(req.userid, req.runid)
+            if existing is not None and existing.execution_id:
+                return jsonify({"error": "This run has already been submitted"}), 409
+
             datasets = metadata.get("datasets", [])
             # Preloaded datasets are copied in with this service's credentials, so
             # what is copied, and where it lands, comes from the registry only.
@@ -1038,9 +1053,9 @@ def create() -> Blueprint:
             # Validate experiment count, then hold credits with the active backend.
             validate_experiment_count(n_experiments)
             credits_backend = get_credits_backend()
-            auth_token = (request.headers.get("Authorization", "") or "").split()[-1:] or [None]
+            auth_token, account_id = caller_credentials(request)
             reservation = credits_backend.reserve(
-                req.userid, req.runid, n_experiments, auth_token[0], manager.config
+                req.userid, req.runid, n_experiments, auth_token, manager.config, account_id
             )
             credits_metadata = reservation.to_metadata() if reservation else {}
 
@@ -1087,6 +1102,7 @@ def create() -> Blueprint:
                     "credits": credits_metadata or None,
                 },
             )
+            record_hold(req.userid, req.runid, credits_metadata, manager.config)
 
             # Get updated run_details to return to frontend
             run_details = get_run_details(req.userid, req.runid)
@@ -1112,6 +1128,10 @@ def create() -> Blueprint:
             return jsonify(
                 {"error": e.message, "requested": e.requested, "available": e.available}
             ), 402  # Payment Required
+
+        except CreditsAccountError as e:
+            current_app.logger.warning(f"Credits backend could not identify {userid}: {e}")
+            return jsonify({"error": e.user_message}), 403
 
         except CreditsBackendError as e:
             # Fail closed: never start a run the credits backend could not bill.
@@ -1154,6 +1174,8 @@ def create() -> Blueprint:
             run_details = refresh_run_status(req.userid, req.runid)
             if not run_details:
                 return jsonify({"error": "Run details not found"}), 404
+            # Settle now if the run just ended; the scheduled sweep catches the rest.
+            settle_if_finished(req.userid, req.runid, run_details)
 
             execution_status = None
 

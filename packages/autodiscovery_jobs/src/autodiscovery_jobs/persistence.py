@@ -233,6 +233,65 @@ def delete_shared_run_index(jobid: str, config: JobConfig | None = None) -> None
         pass  # Best-effort; entry may not exist
 
 
+def write_credit_hold_index(
+    jobid: str, userid: str, held_at: str, config: JobConfig | None = None
+) -> None:
+    """Mark a run as holding credits that still need settling.
+
+    The run's own ``run_details.json`` carries the hold; this entry only lets the
+    settlement sweep find open holds without reading every run.
+
+    Args:
+        jobid: Job identifier
+        userid: User ID of the run owner
+        held_at: ISO timestamp when the credits were held
+        config: Configuration (uses default if None)
+
+    Raises:
+        Exception: If the entry could not be written.
+    """
+    store, _ = _store(config)
+    store.write_text(
+        keys.credit_hold_index_key(jobid),
+        json.dumps({"runid": jobid, "userid": userid, "held_at": held_at}),
+        content_type="application/json",
+    )
+
+
+def delete_credit_hold_index(jobid: str, config: JobConfig | None = None) -> None:
+    """Remove a run's open-hold entry once its credits are settled.
+
+    Args:
+        jobid: Job identifier
+        config: Configuration (uses default if None)
+    """
+    store, _ = _store(config)
+    try:  # noqa: SIM105
+        store.delete(keys.credit_hold_index_key(jobid))
+    except Exception:
+        pass  # Best-effort; entry may not exist
+
+
+def list_credit_hold_index(config: JobConfig | None = None) -> list[dict[str, str]]:
+    """Open-hold entries (``runid``, ``userid``, ``held_at``), oldest hold first.
+
+    Entries that cannot be read are skipped.
+
+    Args:
+        config: Configuration (uses default if None)
+    """
+    store, _ = _store(config)
+    entries: list[dict[str, str]] = []
+    for info in store.list(keys.CREDIT_HOLD_INDEX_PREFIX):
+        try:
+            entry = json.loads(store.read_text(info.key))
+        except Exception:
+            continue
+        if isinstance(entry, dict) and entry.get("runid") and entry.get("userid"):
+            entries.append(entry)
+    return sorted(entries, key=lambda e: e.get("held_at") or "")
+
+
 def job_exists(userid: str, jobid: str, config: JobConfig | None = None) -> bool:
     """Check if a job directory exists.
 

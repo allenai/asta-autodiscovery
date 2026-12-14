@@ -19,6 +19,12 @@ export interface ViewerCreditsFromApi {
     consumed: number; // Credits consumed on completed jobs
     pending: number; // Credits in started jobs which have yet to complete
     available: number; // Credits available for new jobs, assuming pending jobs are cancelled
+    backend?: 'legacy' | 'asta'; // Which credits these are: AutoDiscovery's own or Asta's
+    experiments_per_credit?: number; // Pricing; a run costs creditsForExperiments(n, this)
+    more_credits_url?: string | null; // Where a user out of credits requests more, if anywhere
+    account_id?: string | null; // The viewer's id in the credits backend (their Asta user id)
+    account_error?: string | null; // Set when the backend could not identify the viewer
+    live_updates_url?: string | null; // graphql-ws endpoint pushing balance changes, if any
 }
 
 export interface GetViewerCreditsResponseBody {

@@ -2,8 +2,9 @@
 
 The upstream sends AUTH_TRUSTED_HEADER_SECRET as its bearer and names the user
 in a header from AUTH_TRUSTED_HEADER_USER (``header[=prefix],...``, default
-X-Forwarded-User). Those headers are trusted only alongside the secret. Callers
-hold no permissions. See docs/authentication.md.
+X-Forwarded-User). It may also name the caller's account in a linked service in
+the header AUTH_TRUSTED_HEADER_ACCOUNT. Those headers are trusted only alongside
+the secret. Callers hold no permissions. See docs/authentication.md.
 """
 
 from __future__ import annotations
@@ -46,17 +47,28 @@ class TrustedHeaderProvider(AuthProvider):
     name = "trusted_header"
     interactive = False
 
-    def __init__(self, secret: str, user_headers: Sequence[tuple[str, str]]):
+    def __init__(
+        self,
+        secret: str,
+        user_headers: Sequence[tuple[str, str]],
+        account_header: str | None = None,
+    ):
         if not secret:
             raise AuthConfigError("the trusted_header provider requires AUTH_TRUSTED_HEADER_SECRET")
+        if account_header and not _HEADER_NAME.match(account_header):
+            raise AuthConfigError(
+                f"AUTH_TRUSTED_HEADER_ACCOUNT: '{account_header}' is not a header name"
+            )
         self._secret = secret.encode()
         self._user_headers = list(user_headers)
+        self._account_header = account_header or None
 
     @classmethod
     def from_env(cls) -> TrustedHeaderProvider:
         return cls(
             os.environ.get("AUTH_TRUSTED_HEADER_SECRET", "").strip(),
             parse_user_headers(os.environ.get("AUTH_TRUSTED_HEADER_USER", DEFAULT_USER_HEADER)),
+            os.environ.get("AUTH_TRUSTED_HEADER_ACCOUNT", "").strip(),
         )
 
     def recognizes(self, request) -> bool:
@@ -83,4 +95,11 @@ class TrustedHeaderProvider(AuthProvider):
         sub = f"{prefix}{value}"
         if not _SAFE_ID.match(sub):
             raise InvalidCredentialsError("the request names a user id this API can't store")
-        return AuthenticatedUser(sub=sub)
+
+        # Optional: an upstream that can't name the account (or names it oddly) still
+        # gets the request through; only what needs the account refuses it.
+        account_id = None
+        if self._account_header:
+            value = (request.headers.get(self._account_header) or "").strip()
+            account_id = value if _SAFE_ID.match(value) else None
+        return AuthenticatedUser(sub=sub, relayed=True, account_id=account_id)

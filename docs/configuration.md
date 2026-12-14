@@ -49,6 +49,7 @@ each provider; the table below is the variable reference.
 | `AUTH_SESSION_TTL` | No | `43200` | `password_file` session lifetime in seconds (default 12h). |
 | `AUTH_TRUSTED_HEADER_SECRET` | trusted_header | *(none)* | Bearer token from a trusted upstream caller. A request bearing it is accepted as authenticated as whichever user its header names, so anyone holding this secret can act as any user. See [Authentication](authentication.md#trusted_header). |
 | `AUTH_TRUSTED_HEADER_USER` | No | `X-Forwarded-User` | The header(s) naming the user: comma-separated, each optionally `header=prefix`; a request must carry exactly one. |
+| `AUTH_TRUSTED_HEADER_ACCOUNT` | No | *(none)* | A header in which the upstream names the caller's account in a linked service: their Asta user ID, for `CREDITS_BACKEND=asta`. Trusted only alongside the secret. |
 
 ## Experiment credits
 
@@ -63,9 +64,34 @@ a submission that would exceed the user's remaining credits is rejected with `40
 1,000 credits unless their profile in the store (`users/<userid>/user.json`) sets
 `granted_credits`.
 
+`CREDITS_BACKEND` picks where credits come from: `none`, `legacy` (the budget above), or `asta`
+(Ai2's hosted Asta credits, shared with the rest of Asta). When it is unset, `CREDITS_ENABLED`
+picks `legacy` or `none`.
+
+With `asta`, 1 credit = 10 experiments, rounded to the nearest credit per run, so runs of up to 4
+experiments are free for users who have credits left. A submission holds the run's estimate.
+When the run ends it is charged for the experiments it completed, and the rest of the hold is
+returned. The API settles a run as soon as a status check sees it end. For runs that end while
+no one is watching, schedule `api/scripts/settle_credits.py` to run every 10 minutes from the API
+image, with the API's environment. It reads only the index of open holds
+(`index/credit-holds/`). A hold that is never settled expires after
+`ASTA_CREDITS_RESERVATION_TTL_SECONDS`, and the user is not charged for it.
+
+`asta` finds the user's Asta account from their sign-in token. A request relayed by a
+[trusted upstream](authentication.md#trusted_header) carries the upstream's secret instead, which
+is never passed on, so the upstream must name the caller's Asta user ID in the header set by
+`AUTH_TRUSTED_HEADER_ACCOUNT`. A relayed request that does not name one can't use Asta credits:
+its submissions are refused with `403`.
+
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `CREDITS_ENABLED` | No | `false` | Track and enforce per-user experiment credits (`true`/`1`/`yes` to enable). |
+| `CREDITS_BACKEND` | No | *(from `CREDITS_ENABLED`)* | `none`, `legacy`, or `asta`. |
+| `ASTA_CREDITS_URL` | asta | *(none)* | Base URL of the Asta credits service. |
+| `ASTA_CREDITS_TOKEN` | asta | *(none)* | Service token for the Asta credits service. It can hold and charge any user's credits, so treat it as a secret. |
+| `ASTA_CREDITS_RESERVATION_TTL_SECONDS` | No | `604800` (7 days) | How long a run's hold lasts before the credits service returns it uncharged. Keep it longer than the longest run. |
+| `ASTA_MORE_CREDITS_URL` | No | `ASTA_BASE_URL` | Where the UI sends users to request more credits. |
+| `ASTA_CREDITS_LIVE_URL` | No | *(derived from `ASTA_BASE_URL`)* | Asta's GraphQL subscriptions endpoint (`wss://…/api/graphql/subscriptions`), which the browser uses for live balance updates. Set it to `none` to turn live updates off; the UI then only polls. |
 
 ## Persistence
 

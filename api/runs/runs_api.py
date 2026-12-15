@@ -15,6 +15,7 @@ from utils.auth import (
     optional_enrollment,
     requires_auth,
 )
+from utils.auth.credentials import parse_caller_credentials
 from utils.credits import (
     ExperimentLimitExceededError,
     InsufficientCreditsError,
@@ -22,15 +23,9 @@ from utils.credits import (
     get_job_stats,
     validate_experiment_count,
 )
-from utils.credits_backend import (
-    CreditsAccountError,
-    CreditsBackendError,
-    caller_credentials,
-    get_credits_backend,
-    record_hold,
-    settle_if_finished,
-    settle_run,
-)
+from utils.credits_backend import get_credits_backend
+from utils.credits_backend.base import CreditsAccountError, CreditsBackendError
+from utils.credits_backend.settlement import record_hold, settle_if_finished, settle_run
 from utils.experiments import ExperimentTree
 from werkzeug.exceptions import BadRequest
 
@@ -90,6 +85,7 @@ try:
         read_rich_outputs,
     )
     from autodiscovery_jobs.run_details import (
+        RunCreditsMetadata,
         RunDetails,
         create_run_details,
         get_run_details,
@@ -1053,11 +1049,16 @@ def create() -> Blueprint:
             # Validate experiment count, then hold credits with the active backend.
             validate_experiment_count(n_experiments)
             credits_backend = get_credits_backend()
-            auth_token, account_id = caller_credentials(request)
+            auth_token, account_id = parse_caller_credentials(request)
             reservation = credits_backend.reserve(
-                req.userid, req.runid, n_experiments, auth_token, manager.config, account_id
+                userid=req.userid,
+                runid=req.runid,
+                n_experiments=n_experiments,
+                auth_token=auth_token,
+                config=manager.config,
+                account_id=account_id,
             )
-            credits_metadata = reservation.to_metadata() if reservation else {}
+            credits_metadata: RunCreditsMetadata = reservation.to_metadata() if reservation else {}
 
             # Build job parameters from metadata
             job_params = {
@@ -1345,7 +1346,12 @@ def create() -> Blueprint:
                     "status_checked_at": datetime.now(UTC).isoformat(),
                 },
             )
-            settle_run(req.userid, req.runid, manager.config)
+            try:
+                settle_run(req.userid, req.runid, manager.config)
+            except Exception as e:  # noqa: BLE001 - the sweep can retry settlement
+                current_app.logger.warning(
+                    f"Credit settlement on cancellation failed for {runid}: {e}"
+                )
 
             resp = CancelRunResponseModel(message="Run cancelled successfully")
             return jsonify(resp.model_dump()), 200

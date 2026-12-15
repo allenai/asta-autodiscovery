@@ -1,6 +1,10 @@
 from flask import Blueprint, current_app, jsonify, request
 from utils.auth import get_auth_provider, requires_auth
-from utils.credits_backend import CreditsAccountError, caller_credentials, get_credits_backend
+from utils.auth.credentials import parse_caller_credentials
+from utils.credits_backend import get_credits_backend
+from utils.credits_backend.base import Balance, CreditsAccountError
+
+from .models import UserCreditsModel
 
 # Import autodiscovery_jobs when available
 try:
@@ -62,50 +66,39 @@ def create() -> Blueprint:
         if backend.name == "none":
             return jsonify({"credits": None}), 200
 
-        about_backend = {
-            "backend": backend.name,
-            "experiments_per_credit": backend.experiments_per_credit,
-            "more_credits_url": backend.more_credits_url,
-            "live_updates_url": backend.live_updates_url,
-        }
+        account_error = None
         try:
             job_manager = get_job_manager()
-            auth_token, account_id = caller_credentials(request)
-            user_credits = backend.balance(user_id, auth_token, job_manager.config, account_id)
+            auth_token, account_id = parse_caller_credentials(request)
+            user_credits = backend.balance(
+                userid=user_id,
+                auth_token=auth_token,
+                config=job_manager.config,
+                account_id=account_id,
+            )
             if user_credits is None:
                 return jsonify({"credits": None}), 200
-
-            return jsonify(
-                {
-                    "credits": {
-                        "granted": user_credits.granted,
-                        "consumed": user_credits.consumed,
-                        "pending": user_credits.pending,
-                        "available": user_credits.available,
-                        "account_id": user_credits.account_id,
-                        "account_error": None,
-                        **about_backend,
-                    }
-                }
-            ), 200
         except CreditsAccountError as e:
             current_app.logger.warning(f"Credits backend could not identify {user_id}: {e}")
-            return jsonify(
-                {
-                    "credits": {
-                        "granted": 0,
-                        "consumed": 0,
-                        "pending": 0,
-                        "available": 0,
-                        "account_id": None,
-                        "account_error": e.user_message,
-                        **about_backend,
-                    }
-                }
-            ), 200
+            user_credits = Balance(granted=0, consumed=0, pending=0, available=0)
+            account_error = e.user_message
         except Exception as e:
             current_app.logger.error(f"Failed to fetch credits for user {user_id}: {str(e)}")
             return jsonify({"error": f"Failed to fetch credits: {str(e)}"}), 500
+
+        credits = UserCreditsModel(
+            granted=user_credits.granted,
+            consumed=user_credits.consumed,
+            pending=user_credits.pending,
+            available=user_credits.available,
+            account_id=user_credits.account_id,
+            account_error=account_error,
+            backend=backend.name,
+            experiments_per_credit=backend.experiments_per_credit,
+            more_credits_url=backend.more_credits_url,
+            live_updates_url=backend.live_updates_url,
+        )
+        return jsonify({"credits": credits.model_dump()}), 200
 
     @api.route("/me/datalib", methods=["GET"])
     @requires_auth()

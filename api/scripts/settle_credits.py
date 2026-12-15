@@ -31,12 +31,9 @@ from autodiscovery_jobs.persistence import (  # noqa: E402
     write_credit_hold_index,
 )
 from autodiscovery_jobs.run_details import get_run_details  # noqa: E402
-from utils.credits_backend import (  # noqa: E402
-    DEFAULT_RESERVATION_TTL_SECONDS,
-    get_credits_backend,
-    needs_settlement,
-    sweep_open_holds,
-)
+from utils.credits_backend import get_credits_backend  # noqa: E402
+from utils.credits_backend.asta import DEFAULT_RESERVATION_TTL_SECONDS  # noqa: E402
+from utils.credits_backend.settlement import needs_settlement, sweep_open_holds  # noqa: E402
 
 logger = logging.getLogger("settle_credits")
 

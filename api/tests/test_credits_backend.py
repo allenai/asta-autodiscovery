@@ -3,8 +3,15 @@
 from unittest.mock import MagicMock
 
 import pytest
-from utils import credits_backend as cb
+from utils.auth.credentials import parse_caller_credentials
 from utils.credits import InsufficientCreditsError
+from utils.credits_backend import _build, get_credits_backend
+from utils.credits_backend.asta import (
+    AstaCreditsBackend,
+    asta_credits_for_experiments,
+    credits_for_experiments,
+)
+from utils.credits_backend.base import Balance, CreditsAccountError, CreditsBackendError
 
 
 @pytest.mark.parametrize(
@@ -12,7 +19,7 @@ from utils.credits import InsufficientCreditsError
     [(0, 0), (1, 0), (4, 0), (5, 1), (14, 1), (15, 2), (25, 3), (500, 50)],
 )
 def test_asta_credits_for_experiments_rounds_half_up(n, expected):
-    assert cb.asta_credits_for_experiments(n) == expected
+    assert asta_credits_for_experiments(n) == expected
 
 
 def _resp(status, body=None):
@@ -43,22 +50,22 @@ def _hold(request_id="r-1", status="active", expires_at="2999-01-01T00:00:00Z"):
 def _asta(*responses):
     session = MagicMock()
     session.request.side_effect = list(responses)
-    backend = cb.AstaCreditsBackend("https://nora", "https://credits", "svc", session=session)
+    backend = AstaCreditsBackend("https://nora", "https://credits", "svc", session=session)
     return backend, session
 
 
 def test_backend_selection(monkeypatch):
-    cb._build.cache_clear()
+    _build.cache_clear()
     monkeypatch.delenv("CREDITS_BACKEND", raising=False)
     monkeypatch.delenv("CREDITS_ENABLED", raising=False)
-    assert cb.get_credits_backend().name == "none"
+    assert get_credits_backend().name == "none"
     monkeypatch.setenv("CREDITS_ENABLED", "true")
-    assert cb.get_credits_backend().name == "legacy"
+    assert get_credits_backend().name == "legacy"
     monkeypatch.setenv("CREDITS_BACKEND", "none")
-    assert cb.get_credits_backend().name == "none"
+    assert get_credits_backend().name == "none"
     monkeypatch.setenv("CREDITS_BACKEND", "bogus")
     with pytest.raises(ValueError):
-        cb.get_credits_backend()
+        get_credits_backend()
 
 
 def test_asta_reserve_holds_estimate():
@@ -78,7 +85,7 @@ def test_asta_reserve_insufficient_maps_to_402_error():
 
 def test_asta_resolve_failure_fails_closed():
     backend, _ = _asta(_resp(500))
-    with pytest.raises(cb.CreditsBackendError):
+    with pytest.raises(CreditsBackendError):
         backend.reserve("sub", "run", 50, "tok", None)
 
 
@@ -108,7 +115,7 @@ def test_asta_settle_is_noop_once_settled():
     [(0, 1, 0), (1, 1, 1), (37, 1, 37), (4, 10, 0), (5, 10, 1), (14, 10, 1), (15, 10, 2)],
 )
 def test_credits_for_experiments_covers_both_pricings(n, per_credit, expected):
-    assert cb.credits_for_experiments(n, per_credit) == expected
+    assert credits_for_experiments(n, per_credit) == expected
 
 
 def test_asta_free_run_needs_a_positive_balance():
@@ -152,7 +159,7 @@ def test_asta_reserve_uses_a_fresh_request_id_per_submission():
 )
 def test_asta_reserve_refuses_a_replayed_reservation(replay):
     backend, _ = _asta(USER, replay)
-    with pytest.raises(cb.CreditsBackendError):
+    with pytest.raises(CreditsBackendError):
         backend.reserve("sub", "run", 25, "tok", None)
 
 
@@ -163,21 +170,21 @@ def test_asta_settle_of_an_expired_hold_is_done_and_uncharged():
 
 def test_asta_settle_fails_on_an_unknown_reservation():
     backend, _ = _asta(_resp(404, {"error": "reservation_not_found"}))
-    with pytest.raises(cb.CreditsBackendError):
+    with pytest.raises(CreditsBackendError):
         backend.settle({"credits_reservation_id": "r-1", "credits_reserved": 2}, 40)
 
 
 def test_asta_refused_sign_in_is_an_account_error():
     """Nora rejecting the caller is not an outage: retrying won't help, so say so."""
     backend, _ = _asta(_resp(401))
-    with pytest.raises(cb.CreditsAccountError) as e:
+    with pytest.raises(CreditsAccountError) as e:
         backend.balance("sub", "tok", None)
     assert "https://nora" in e.value.user_message
 
 
 def test_asta_balance_names_the_asta_user():
     backend, _ = _asta(USER, _resp(200, _credits(available=7)))
-    assert backend.balance("sub", "tok", None) == cb.Balance(1000, 993, 0, 7, account_id="u-1")
+    assert backend.balance("sub", "tok", None) == Balance(1000, 993, 0, 7, account_id="u-1")
 
 
 @pytest.mark.parametrize(
@@ -188,12 +195,12 @@ def test_asta_balance_names_the_asta_user():
     ],
 )
 def test_asta_live_updates_url_is_on_the_asta_host(base, expected):
-    assert cb.AstaCreditsBackend(base, "https://credits", "svc").live_updates_url == expected
+    assert AstaCreditsBackend(base, "https://credits", "svc").live_updates_url == expected
 
 
 def test_asta_live_updates_can_be_turned_off():
     assert (
-        cb.AstaCreditsBackend("https://a", "https://c", "s", live_updates=False).live_updates_url
+        AstaCreditsBackend("https://a", "https://c", "s", live_updates=False).live_updates_url
         is None
     )
 
@@ -222,7 +229,7 @@ def test_asta_reserve_holds_on_the_named_account():
 def test_asta_with_no_token_and_no_usable_account_is_an_account_error(account_id):
     """A relayed request the upstream named no Asta user for, or one that isn't a user id."""
     backend, session = _asta()
-    with pytest.raises(cb.CreditsAccountError) as e:
+    with pytest.raises(CreditsAccountError) as e:
         backend.reserve("sub", "run", 25, None, None, account_id=account_id)
     assert "https://nora" in e.value.user_message
     session.request.assert_not_called()
@@ -237,8 +244,8 @@ def test_caller_credentials_never_pass_on_a_relayed_bearer():
         return SimpleNamespace(headers={"Authorization": "Bearer some-token"}, auth_user=user)
 
     relayed = AuthenticatedUser(sub="idp|1", relayed=True, account_id=ASTA_USER)
-    assert cb.caller_credentials(request(relayed)) == (None, ASTA_USER)
+    assert parse_caller_credentials(request(relayed)) == (None, ASTA_USER)
     unnamed = AuthenticatedUser(sub="idp|1", relayed=True)
-    assert cb.caller_credentials(request(unnamed)) == (None, None)
+    assert parse_caller_credentials(request(unnamed)) == (None, None)
     direct = AuthenticatedUser(sub="idp|1")
-    assert cb.caller_credentials(request(direct)) == ("some-token", None)
+    assert parse_caller_credentials(request(direct)) == ("some-token", None)

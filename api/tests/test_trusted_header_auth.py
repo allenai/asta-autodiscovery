@@ -110,7 +110,7 @@ def test_me_needs_a_caller(client):
 
 
 def _credits_backend(**attrs):
-    from utils.credits_backend import Balance
+    from utils.credits_backend.base import Balance
 
     backend = MagicMock(name="asta", experiments_per_credit=10)
     backend.configure_mock(name="asta", more_credits_url=None, live_updates_url=None, **attrs)
@@ -119,15 +119,14 @@ def _credits_backend(**attrs):
 
 
 @pytest.mark.parametrize(
-    ("configured", "named"),
-    [
-        (True, ASTA_USER),
-        (False, None),  # the header counts only when configured
-    ],
+    ("account_header", "named"),
+    [("X-Forwarded-Account", ASTA_USER), ("   ", None), (None, None)],
 )
-def test_credits_get_the_named_account_and_never_the_secret(client, monkeypatch, configured, named):
-    if configured:
-        monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", "X-Forwarded-Account")
+def test_credits_get_the_named_account_and_never_the_secret(
+    client, monkeypatch, account_header, named
+):
+    if account_header is not None:
+        monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", account_header)
         reset_auth_provider()
     backend = _credits_backend()
 
@@ -135,12 +134,28 @@ def test_credits_get_the_named_account_and_never_the_secret(client, monkeypatch,
         got = client.get("/api/user/me/credits", headers=_relayed(user=USER, account=ASTA_USER))
 
     assert got.status_code == 200
-    backend.balance.assert_called_once_with(USER, None, ANY, named)
+    assert got.get_json() == {
+        "credits": {
+            "granted": 5,
+            "consumed": 0,
+            "pending": 0,
+            "available": 5,
+            "account_id": ASTA_USER,
+            "account_error": None,
+            "backend": "asta",
+            "experiments_per_credit": 10,
+            "more_credits_url": None,
+            "live_updates_url": None,
+        }
+    }
+    backend.balance.assert_called_once_with(
+        userid=USER, auth_token=None, config=ANY, account_id=named
+    )
     assert SECRET not in repr(backend.balance.call_args)
 
 
 def test_a_relayed_submit_holds_credits_on_the_named_account(client, monkeypatch, tmp_path):
-    from utils.credits_backend import Reservation
+    from utils.credits_backend.base import Reservation
 
     monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", "X-Forwarded-Account")
     reset_auth_provider()
@@ -165,4 +180,11 @@ def test_a_relayed_submit_holds_credits_on_the_named_account(client, monkeypatch
         )
 
     assert submitted.status_code == 200
-    backend.reserve.assert_called_once_with(USER, "run-1", 25, None, ANY, ASTA_USER)
+    backend.reserve.assert_called_once_with(
+        userid=USER,
+        runid="run-1",
+        n_experiments=25,
+        auth_token=None,
+        config=ANY,
+        account_id=ASTA_USER,
+    )

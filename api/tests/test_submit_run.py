@@ -1,4 +1,4 @@
-"""Responses from the run-submit endpoint, and what it hands the job."""
+"""Run submission and cancellation at the API boundary."""
 
 from unittest.mock import MagicMock, patch
 
@@ -98,7 +98,7 @@ def _submittable(tmp_path, runid="run-1"):
 def test_a_held_run_is_indexed_for_settlement(client, tmp_path):
     """The settlement sweep finds a run's hold through the index, not by reading every run."""
     from autodiscovery_jobs.persistence import list_credit_hold_index
-    from utils.credits_backend import Reservation
+    from utils.credits_backend.base import Reservation
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -115,7 +115,7 @@ def test_a_held_run_is_indexed_for_settlement(client, tmp_path):
 
 
 def test_an_unrecognized_credits_account_is_a_403_with_the_reason(client, tmp_path):
-    from utils.credits_backend import CreditsAccountError
+    from utils.credits_backend.base import CreditsAccountError
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -130,3 +130,32 @@ def test_an_unrecognized_credits_account_is_a_403_with_the_reason(client, tmp_pa
     assert response.status_code == 403
     assert response.get_json()["error"] == "Sign in to Asta"
     run_job.assert_not_called()
+
+
+def test_cancellation_succeeds_when_saving_settlement_fails(client, caplog):
+    from autodiscovery_jobs.persistence import list_credit_hold_index, write_credit_hold_index
+    from autodiscovery_jobs.run_details import get_run_details, update_run_details
+    from utils.credits_backend import settlement
+    from utils.credits_backend.base import Reservation
+
+    hold = Reservation(reservation_id="r-1", credits=3, backend="asta").to_metadata()
+    details = update_run_details(
+        "local", "run-1", {"execution_id": "exec-1", "status": "RUNNING", "credits": hold}
+    )
+    write_credit_hold_index("run-1", "local", details.created_at)
+    backend = MagicMock()
+    with (
+        patch.object(JobManager, "cancel_job") as cancel_job,
+        patch.object(settlement, "backend_for_run", return_value=backend),
+    ):
+        with patch.object(settlement, "update_run_details", side_effect=OSError("write failed")):
+            response = client.post("/api/runs/local/run-1/cancel")
+
+        assert response.status_code == 200
+        assert get_run_details("local", "run-1").status == "CANCELLED"
+        assert [entry["runid"] for entry in list_credit_hold_index()] == ["run-1"]
+        assert "Credit settlement on cancellation failed for run-1" in caplog.text
+        assert settlement.sweep_open_holds()["settled"] == 1
+
+    cancel_job.assert_called_once_with("exec-1")
+    assert list_credit_hold_index() == []

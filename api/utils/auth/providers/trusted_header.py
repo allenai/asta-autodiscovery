@@ -66,9 +66,11 @@ class TrustedHeaderProvider(AuthProvider):
     @classmethod
     def from_env(cls) -> TrustedHeaderProvider:
         return cls(
-            os.environ.get("AUTH_TRUSTED_HEADER_SECRET", "").strip(),
-            parse_user_headers(os.environ.get("AUTH_TRUSTED_HEADER_USER", DEFAULT_USER_HEADER)),
-            os.environ.get("AUTH_TRUSTED_HEADER_ACCOUNT", "").strip(),
+            secret=os.environ.get("AUTH_TRUSTED_HEADER_SECRET", "").strip(),
+            user_headers=parse_user_headers(
+                os.environ.get("AUTH_TRUSTED_HEADER_USER", DEFAULT_USER_HEADER)
+            ),
+            account_header=os.environ.get("AUTH_TRUSTED_HEADER_ACCOUNT", "").strip() or None,
         )
 
     def recognizes(self, request) -> bool:

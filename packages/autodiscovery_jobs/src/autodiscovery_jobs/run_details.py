@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from . import keys
 from .config import JobConfig
@@ -19,6 +19,16 @@ from .storage import get_store
 
 # Terminal statuses that indicate job completion
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "DELETED"}
+
+
+class RunCreditsMetadata(TypedDict, total=False):
+    """Persisted credit hold and settlement fields, including partial older records."""
+
+    credits_backend: str
+    credits_reservation_id: str | None
+    credits_reserved: int
+    credits_settled_at: str
+    credits_experiments_charged: int
 
 
 @dataclass
@@ -41,7 +51,7 @@ class RunDetails:
     status_checked_at: str | None = None
     finished_at_raw: str | None = field(default=None, metadata={"json_key": "finished_at"})
     origin_url: str | None = None
-    credits: dict[str, Any] | None = None
+    credits: RunCreditsMetadata | None = None
 
     @property
     def finished_at(self) -> datetime | None:

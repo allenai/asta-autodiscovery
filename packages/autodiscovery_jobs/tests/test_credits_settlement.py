@@ -6,11 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from autodiscovery_jobs import JobConfig, keys
+from autodiscovery_jobs.credits import settlement
+from autodiscovery_jobs.credits.asta import asta_backend_from_env
+from autodiscovery_jobs.credits.base import CreditsBackendError
 from autodiscovery_jobs.persistence import list_credit_hold_index, write_credit_hold_index
 from autodiscovery_jobs.run_details import get_run_details, update_run_details
 from autodiscovery_jobs.storage import get_store
-from utils.credits_backend import settlement
-from utils.credits_backend.base import CreditsBackendError
 
 HOLD = {"credits_backend": "asta", "credits_reservation_id": "r-1", "credits_reserved": 3}
 NOW = datetime.now(UTC).isoformat()
@@ -131,3 +132,18 @@ def test_the_sweep_keeps_open_holds_for_different_users_with_the_same_run_id(loc
     assert settlement.sweep_open_holds()["settled"] == 1
     assert [entry["userid"] for entry in list_credit_hold_index()] == ["other"]
     backend.settle.assert_called_once()
+
+
+def test_holds_settle_with_the_asta_backend_whether_or_not_it_is_named(monkeypatch):
+    monkeypatch.setenv("ASTA_CREDITS_URL", "https://credits")
+    asta_backend_from_env.cache_clear()
+    try:
+        assert settlement.backend_for_run(HOLD).name == "asta"
+        assert settlement.backend_for_run({"credits_reservation_id": "r-1"}).name == "asta"
+    finally:
+        asta_backend_from_env.cache_clear()
+
+
+def test_a_hold_from_another_backend_is_not_settled():
+    with pytest.raises(CreditsBackendError):
+        settlement.backend_for_run({"credits_backend": "other", "credits_reservation_id": "r-1"})

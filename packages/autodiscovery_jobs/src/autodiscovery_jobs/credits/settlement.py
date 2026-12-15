@@ -4,15 +4,15 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from autodiscovery_jobs import JobConfig
-from autodiscovery_jobs.backends import get_backend
-from autodiscovery_jobs.persistence import (
+from ..backends import get_backend
+from ..config import JobConfig
+from ..persistence import (
     count_experiment_results,
     delete_credit_hold_index,
     list_credit_hold_index,
     write_credit_hold_index,
 )
-from autodiscovery_jobs.run_details import (
+from ..run_details import (
     TERMINAL_STATUSES,
     RunCreditsMetadata,
     RunDetails,
@@ -20,11 +20,23 @@ from autodiscovery_jobs.run_details import (
     refresh_run_status,
     update_run_details,
 )
-
-from . import backend_for_run
-from .base import CreditsBackendError
+from .asta import AstaCreditsBackend, asta_backend_from_env
+from .base import CreditsBackend, CreditsBackendError
 
 logger = logging.getLogger(__name__)
+
+
+def backend_for_run(run_metadata: RunCreditsMetadata) -> CreditsBackend:
+    """The backend holding a run's external reservation.
+
+    Only Asta makes external reservations, so a hold without a recorded backend
+    is Asta's. Settlement uses the backend a run was submitted under, so runs
+    in flight across a switch of ``CREDITS_BACKEND`` still settle.
+    """
+    name = run_metadata.get("credits_backend")
+    if name in (None, AstaCreditsBackend.name):
+        return asta_backend_from_env()
+    raise CreditsBackendError(f"no backend settles {name!r} credit holds")
 
 
 def needs_settlement(credits_metadata: RunCreditsMetadata | None) -> bool:
@@ -49,7 +61,7 @@ def settle_run(userid: str, runid: str, config: JobConfig | None = None) -> bool
     """Settle a terminal run's credits once and record it in run_details.
 
     Called when the API sees a run end (a status check or a cancel) and by the
-    ``api/scripts/settle_credits.py`` sweep, which catches runs that ended
+    ``scripts/settle_credits.py`` sweep, which catches runs that ended
     while no one was watching. Callers check the run is terminal first.
     Returns True when the run is now settled, by this call or an earlier one.
     """

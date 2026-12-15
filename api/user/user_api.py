@@ -1,8 +1,8 @@
+from autodiscovery_jobs.credits.base import Balance, CreditsAccountError
 from flask import Blueprint, current_app, jsonify, request
 from utils.auth import get_auth_provider, requires_auth
 from utils.auth.credentials import parse_caller_credentials
 from utils.credits_backend import get_credits_backend
-from utils.credits_backend.base import Balance, CreditsAccountError
 
 from .models import UserCreditsModel
 

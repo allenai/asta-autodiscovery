@@ -97,8 +97,8 @@ def _submittable(tmp_path, runid="run-1"):
 
 def test_a_held_run_is_indexed_for_settlement(client, tmp_path):
     """The settlement sweep finds a run's hold through the index, not by reading every run."""
+    from autodiscovery_jobs.credits.base import Reservation
     from autodiscovery_jobs.persistence import list_credit_hold_index
-    from utils.credits_backend.base import Reservation
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -115,7 +115,7 @@ def test_a_held_run_is_indexed_for_settlement(client, tmp_path):
 
 
 def test_an_unrecognized_credits_account_is_a_403_with_the_reason(client, tmp_path):
-    from utils.credits_backend.base import CreditsAccountError
+    from autodiscovery_jobs.credits.base import CreditsAccountError
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -133,10 +133,10 @@ def test_an_unrecognized_credits_account_is_a_403_with_the_reason(client, tmp_pa
 
 
 def test_cancellation_succeeds_when_saving_settlement_fails(client, caplog):
+    from autodiscovery_jobs.credits import settlement
+    from autodiscovery_jobs.credits.base import Reservation
     from autodiscovery_jobs.persistence import list_credit_hold_index, write_credit_hold_index
     from autodiscovery_jobs.run_details import get_run_details, update_run_details
-    from utils.credits_backend import settlement
-    from utils.credits_backend.base import Reservation
 
     hold = Reservation(reservation_id="r-1", credits=3, backend="asta").to_metadata()
     details = update_run_details(
@@ -165,10 +165,10 @@ def test_cancellation_succeeds_when_saving_settlement_fails(client, caplog):
 
 
 def test_submit_persists_a_recoverable_hold_when_writing_run_details_fails(client, tmp_path):
+    from autodiscovery_jobs.credits import settlement
+    from autodiscovery_jobs.credits.base import Reservation
     from autodiscovery_jobs.persistence import list_credit_hold_index
     from autodiscovery_jobs.run_details import get_run_details
-    from utils.credits_backend import settlement
-    from utils.credits_backend.base import Reservation
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -201,7 +201,7 @@ def test_submit_persists_a_recoverable_hold_when_writing_run_details_fails(clien
 
 
 def test_failed_release_preserves_launch_error_and_allows_retry(client, tmp_path):
-    from utils.credits_backend.base import CreditsBackendError, Reservation
+    from autodiscovery_jobs.credits.base import CreditsBackendError, Reservation
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")
@@ -222,10 +222,10 @@ def test_failed_release_preserves_launch_error_and_allows_retry(client, tmp_path
 
 
 def test_cancellation_settles_after_the_execution_stops(client):
+    from autodiscovery_jobs.credits import settlement
+    from autodiscovery_jobs.credits.base import Reservation
     from autodiscovery_jobs.persistence import write_credit_hold_index
     from autodiscovery_jobs.run_details import update_run_details
-    from utils.credits_backend import settlement
-    from utils.credits_backend.base import Reservation
 
     hold = Reservation("r-1", 3, "asta").to_metadata()
     details = update_run_details(
@@ -251,8 +251,8 @@ def test_cancellation_settles_after_the_execution_stops(client):
 
 
 def test_submit_does_not_launch_when_the_hold_cannot_be_indexed(client, tmp_path):
-    from utils.credits_backend import settlement
-    from utils.credits_backend.base import Reservation
+    from autodiscovery_jobs.credits import settlement
+    from autodiscovery_jobs.credits.base import Reservation
 
     _submittable(tmp_path)
     backend = MagicMock(name="asta")

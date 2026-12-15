@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 import asta
 from autodiscovery_jobs import DATASET_EXPIRY_DAYS, JobConfig, JobManager
+from autodiscovery_jobs.credits.base import CreditsAccountError, CreditsBackendError
+from autodiscovery_jobs.credits.settlement import needs_settlement, record_hold, settle_if_finished
 from autodiscovery_jobs.exceptions import (
     DatasetExpiredError,
     JobAlreadyExistsError,
@@ -49,8 +51,6 @@ from utils.credits import (
     validate_experiment_count,
 )
 from utils.credits_backend import get_credits_backend
-from utils.credits_backend.base import CreditsAccountError, CreditsBackendError
-from utils.credits_backend.settlement import needs_settlement, record_hold, settle_if_finished
 from utils.experiments import ExperimentTree
 from werkzeug.exceptions import BadRequest
 

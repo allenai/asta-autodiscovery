@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import uuid
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 import requests
-from autodiscovery_jobs import JobConfig
-from autodiscovery_jobs.run_details import RunCreditsMetadata
 
-from utils.credits import InsufficientCreditsError
-
-from .base import Balance, CreditsAccountError, CreditsBackendError, Reservation
+from ..config import JobConfig
+from ..run_details import RunCreditsMetadata
+from .base import (
+    Balance,
+    CreditsAccountError,
+    CreditsBackendError,
+    InsufficientCreditsError,
+    Reservation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +58,7 @@ class AstaCreditsBackend:
         self,
         nora_base_url: str,
         credits_base_url: str,
-        service_token: str,
+        service_token: str | None,
         reservation_ttl_seconds: int = DEFAULT_RESERVATION_TTL_SECONDS,
         timeout: float = 10.0,
         session: requests.Session | None = None,
@@ -71,18 +77,24 @@ class AstaCreditsBackend:
             if live_updates
             else None
         )
-        self.service_token = service_token
+        # Optional while the credits service accepts unauthenticated callers; without
+        # it, requests carry no Authorization header and fail once it requires tokens.
+        self.service_token = service_token or None
+        if self.service_token is None:
+            logger.warning("No Asta credits service token; credits requests are unauthenticated")
         self.reservation_ttl_seconds = reservation_ttl_seconds
         self.timeout = timeout
         self.http = session or requests.Session()
 
     # -- HTTP helpers -------------------------------------------------------
-    def _call(self, method: str, url: str, *, token: str, **kwargs: Any) -> requests.Response:
+    def _call(
+        self, method: str, url: str, *, token: str | None, **kwargs: Any
+    ) -> requests.Response:
         try:
             resp = self.http.request(
                 method,
                 url,
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {token}"} if token else {},
                 timeout=self.timeout,
                 **kwargs,
             )
@@ -308,3 +320,36 @@ def _is_open_hold(reservation: dict[str, Any]) -> bool:
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
     return expiry > datetime.now(UTC)
+
+
+def reservation_ttl_from_env() -> int:
+    """``ASTA_CREDITS_RESERVATION_TTL_SECONDS``, or the default. Must be positive."""
+    ttl = int(
+        os.environ.get("ASTA_CREDITS_RESERVATION_TTL_SECONDS", DEFAULT_RESERVATION_TTL_SECONDS)
+    )
+    if ttl <= 0:
+        raise ValueError("ASTA_CREDITS_RESERVATION_TTL_SECONDS must be positive")
+    return ttl
+
+
+@lru_cache(maxsize=1)
+def asta_backend_from_env() -> AstaCreditsBackend:
+    """The Asta backend the ``ASTA_*`` settings describe, for the API and the sweep.
+
+    ``ASTA_CREDITS_URL`` is required. ``ASTA_CREDITS_TOKEN`` is optional while the
+    credits service accepts unauthenticated callers.
+    """
+    url = os.environ.get("ASTA_CREDITS_URL", "").strip()
+    if not url:
+        raise ValueError("The asta credits backend requires ASTA_CREDITS_URL")
+    live_url = os.environ.get("ASTA_CREDITS_LIVE_URL", "").strip()
+    return AstaCreditsBackend(
+        nora_base_url=os.environ.get("ASTA_BASE_URL", "https://asta.allen.ai"),
+        credits_base_url=url,
+        service_token=os.environ.get("ASTA_CREDITS_TOKEN", "").strip() or None,
+        reservation_ttl_seconds=reservation_ttl_from_env(),
+        more_credits_url=os.environ.get("ASTA_MORE_CREDITS_URL") or None,
+        # A URL overrides the one derived from ASTA_BASE_URL; "none" turns live updates off.
+        live_updates_url=live_url if live_url.lower() != "none" else None,
+        live_updates=live_url.lower() != "none",
+    )

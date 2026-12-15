@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Settle credits for finished runs whose hold is still open.
 
 Run on a schedule (every 10 minutes) when ``CREDITS_BACKEND=asta``. The API
@@ -7,33 +8,26 @@ job. It reads the user-scoped open-hold index and any legacy entries, refreshes
 each run's status from the job backend, and settles the ones that have ended.
 
 Settlement is idempotent, so overlapping sweeps are safe. A hold that is never
-settled expires in the credits service, uncharged.
+settled expires in the credits service, uncharged. With no open holds (any
+other credits backend) it does nothing.
 
-It needs the API's environment (store, job backend, and ``ASTA_CREDITS_*``
-settings) and runs from the API image::
+It needs the store and job backend settings the API uses, plus the
+``ASTA_CREDITS_*`` and ``ASTA_BASE_URL`` settings, and runs from the scripts
+image like ``cleanup_old_datasets.py``::
 
-    python scripts/settle_credits.py
-    python scripts/settle_credits.py --reindex   # rebuild the index from every run first
+    uv run python scripts/settle_credits.py
+    uv run python scripts/settle_credits.py --reindex   # rebuild the index from every run first
 """
 
 import argparse
 import logging
-import sys
 from datetime import timedelta
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from autodiscovery_jobs import JobConfig  # noqa: E402
-from autodiscovery_jobs.persistence import (  # noqa: E402
-    list_user_ids,
-    list_user_jobs,
-    write_credit_hold_index,
-)
-from autodiscovery_jobs.run_details import get_run_details  # noqa: E402
-from utils.credits_backend import get_credits_backend  # noqa: E402
-from utils.credits_backend.asta import DEFAULT_RESERVATION_TTL_SECONDS  # noqa: E402
-from utils.credits_backend.settlement import needs_settlement, sweep_open_holds  # noqa: E402
+from autodiscovery_jobs import JobConfig
+from autodiscovery_jobs.credits.asta import reservation_ttl_from_env
+from autodiscovery_jobs.credits.settlement import needs_settlement, sweep_open_holds
+from autodiscovery_jobs.persistence import list_user_ids, list_user_jobs, write_credit_hold_index
+from autodiscovery_jobs.run_details import get_run_details
 
 logger = logging.getLogger("settle_credits")
 
@@ -66,8 +60,8 @@ def main() -> None:
     if args.reindex:
         logger.info("Indexed %d run(s) with an unsettled hold", reindex(config))
 
-    ttl = getattr(get_credits_backend(), "reservation_ttl_seconds", DEFAULT_RESERVATION_TTL_SECONDS)
-    counts = sweep_open_holds(config, stale_after=timedelta(seconds=ttl) + STALE_MARGIN)
+    stale_after = timedelta(seconds=reservation_ttl_from_env()) + STALE_MARGIN
+    counts = sweep_open_holds(config, stale_after=stale_after)
     # Each failure is logged above and retried on the next sweep.
     logger.info(
         "Open holds: %(open)d; settled %(settled)d, still running %(running)d, "

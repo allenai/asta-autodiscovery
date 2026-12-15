@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from autodiscovery_jobs import JobConfig
-from autodiscovery_jobs.run_details import RunCreditsMetadata
+from ..config import JobConfig
+from ..run_details import RunCreditsMetadata
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,24 @@ class CreditsAccountError(CreditsBackendError):
     def __init__(self, detail: str, user_message: str):
         super().__init__(detail)
         self.user_message = user_message
+
+
+class InsufficientCreditsError(Exception):
+    """Raised when user does not have sufficient credits for an operation.
+
+    Attributes:
+        requested: Number of credits requested
+        available: Number of credits available
+        message: Descriptive error message
+    """
+
+    def __init__(self, requested: int, available: int, message: str | None = None):
+        self.requested = requested
+        self.available = available
+        self.message = message or (
+            f"Insufficient credits: requested {requested}, but only {available} available"
+        )
+        super().__init__(self.message)
 
 
 class CreditsBackend(Protocol):

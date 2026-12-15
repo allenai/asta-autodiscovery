@@ -34,6 +34,9 @@ from time import monotonic
 from typing import Any, NamedTuple
 
 from autodiscovery_jobs import JobConfig
+
+# Shared with the credits backends in autodiscovery_jobs; imported from here too.
+from autodiscovery_jobs.credits.base import InsufficientCreditsError
 from autodiscovery_jobs.persistence import (
     count_experiment_results,
     get_job_args,
@@ -100,24 +103,6 @@ class UserCredits(NamedTuple):
     consumed: int
     pending: int
     available: int
-
-
-class InsufficientCreditsError(Exception):
-    """Raised when user does not have sufficient credits for an operation.
-
-    Attributes:
-        requested: Number of credits requested
-        available: Number of credits available
-        message: Descriptive error message
-    """
-
-    def __init__(self, requested: int, available: int, message: str | None = None):
-        self.requested = requested
-        self.available = available
-        self.message = message or (
-            f"Insufficient credits: requested {requested}, but only {available} available"
-        )
-        super().__init__(self.message)
 
 
 class InvalidExperimentCountError(Exception):

@@ -72,9 +72,10 @@ With `asta`, 1 credit = 10 experiments, rounded to the nearest credit per run, s
 experiments are free for users who have credits left. A submission holds the run's estimate.
 When the run ends it is charged for the experiments it completed, and the rest of the hold is
 returned. The API settles a run as soon as a status check sees it end. For runs that end while
-no one is watching, schedule `api/scripts/settle_credits.py` to run every 10 minutes from the API
-image, with the API's environment. It reads only the index of open holds
-(`index/credit-holds/`). A hold that is never settled expires after
+no one is watching, schedule [`scripts/settle_credits.py`](../scripts/README.md#settle_creditspy)
+to run every 10 minutes, like the dataset cleanup job. It needs the API's store, job backend, and
+`ASTA_*` settings. It reads only the index of open holds (`index/credit-holds-by-user/`), so with
+any other backend it finds nothing and does nothing. A hold that is never settled expires after
 `ASTA_CREDITS_RESERVATION_TTL_SECONDS`, and the user is not charged for it.
 
 `asta` finds the user's Asta account from their sign-in token. A request relayed by a
@@ -88,7 +89,7 @@ its submissions are refused with `403`.
 | `CREDITS_ENABLED` | No | `false` | Track and enforce per-user experiment credits (`true`/`1`/`yes` to enable). |
 | `CREDITS_BACKEND` | No | *(from `CREDITS_ENABLED`)* | `none`, `legacy`, or `asta`. |
 | `ASTA_CREDITS_URL` | asta | *(none)* | Base URL of the Asta credits service. |
-| `ASTA_CREDITS_TOKEN` | asta | *(none)* | Service token for the Asta credits service. It can hold and charge any user's credits, so treat it as a secret. |
+| `ASTA_CREDITS_TOKEN` | No | *(none)* | Service token for the Asta credits service, sent as a bearer token. Without one, requests carry no `Authorization` header, which works only while the service accepts unauthenticated callers. It can hold and charge any user's credits, so treat it as a secret. |
 | `ASTA_CREDITS_RESERVATION_TTL_SECONDS` | No | `604800` (7 days) | How long a run's hold lasts before the credits service returns it uncharged. Keep it longer than the longest run. |
 | `ASTA_MORE_CREDITS_URL` | No | `ASTA_BASE_URL` | Where the UI sends users to request more credits. |
 | `ASTA_CREDITS_LIVE_URL` | No | *(derived from `ASTA_BASE_URL`)* | Asta's GraphQL subscriptions endpoint (`wss://…/api/graphql/subscriptions`), which the browser uses for live balance updates. Set it to `none` to turn live updates off; the UI then only polls. |

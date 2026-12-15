@@ -1,11 +1,10 @@
 """AutoDiscovery's credits derived from job state."""
 
 from autodiscovery_jobs import JobConfig
+from autodiscovery_jobs.credits.base import Balance, Reservation
 from autodiscovery_jobs.run_details import RunCreditsMetadata
 
 from utils.credits import InsufficientCreditsError, get_cached_user_credits, get_user_credits
-
-from .base import Balance, Reservation
 
 
 class LegacyCreditsBackend:

@@ -110,7 +110,7 @@ def test_me_needs_a_caller(client):
 
 
 def _credits_backend(**attrs):
-    from utils.credits_backend.base import Balance
+    from autodiscovery_jobs.credits.base import Balance
 
     backend = MagicMock(name="asta", experiments_per_credit=10)
     backend.configure_mock(name="asta", more_credits_url=None, live_updates_url=None, **attrs)
@@ -155,7 +155,7 @@ def test_credits_get_the_named_account_and_never_the_secret(
 
 
 def test_a_relayed_submit_holds_credits_on_the_named_account(client, monkeypatch, tmp_path):
-    from utils.credits_backend.base import Reservation
+    from autodiscovery_jobs.credits.base import Reservation
 
     monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", "X-Forwarded-Account")
     reset_auth_provider()

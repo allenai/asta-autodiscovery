@@ -10,6 +10,30 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import asta
+from autodiscovery_jobs import DATASET_EXPIRY_DAYS, JobConfig, JobManager
+from autodiscovery_jobs.exceptions import (
+    DatasetExpiredError,
+    JobAlreadyExistsError,
+    JobNotFoundError,
+    StorageError,
+)
+from autodiscovery_jobs.keys import run_submission_key
+from autodiscovery_jobs.persistence import (
+    dataset_key,
+    delete_credit_hold_index,
+    get_shared_run_index,
+    get_userid_for_job,
+    read_rich_outputs,
+)
+from autodiscovery_jobs.run_details import (
+    RunCreditsMetadata,
+    RunDetails,
+    create_run_details,
+    get_run_details,
+    refresh_run_status,
+    update_run_details,
+)
+from autodiscovery_jobs.storage import get_store
 from flask import Blueprint, current_app, jsonify, request, url_for
 from utils.auth import (
     PermissionType,
@@ -70,37 +94,6 @@ from runs.models import (
     UploadDatasetResponseModel,
 )
 
-# Import autodiscovery_jobs when available
-try:
-    from autodiscovery_jobs import DATASET_EXPIRY_DAYS, JobConfig, JobManager
-    from autodiscovery_jobs.exceptions import (
-        DatasetExpiredError,
-        JobAlreadyExistsError,
-        JobNotFoundError,
-        StorageError,
-    )
-    from autodiscovery_jobs.keys import run_submission_key
-    from autodiscovery_jobs.persistence import (
-        dataset_key,
-        delete_credit_hold_index,
-        get_shared_run_index,
-        get_userid_for_job,
-        read_rich_outputs,
-    )
-    from autodiscovery_jobs.run_details import (
-        RunCreditsMetadata,
-        RunDetails,
-        create_run_details,
-        get_run_details,
-        refresh_run_status,
-        update_run_details,
-    )
-    from autodiscovery_jobs.storage import get_store
-
-    JOBS_AVAILABLE = True
-except ImportError:
-    JOBS_AVAILABLE = False
-
 # Max size of files that can be uploaded
 UPLOAD_MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024 * 1024  # 50GB default
 UPLOAD_MAX_FILE_SIZE_HIGHER_LIMIT_BYTES = (
@@ -146,13 +139,7 @@ def create() -> Blueprint:
 
         Returns:
             JobManager configured from environment variables.
-
-        Raises:
-            RuntimeError: If autodiscovery_jobs package is not available.
         """
-        if not JOBS_AVAILABLE:
-            raise RuntimeError("autodiscovery_jobs package not available")
-
         config = JobConfig.from_env()
         return JobManager(config)
 

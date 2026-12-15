@@ -15,6 +15,7 @@ from typing import Any, TypedDict
 
 from . import keys
 from .config import JobConfig
+from .exceptions import ObjectNotFoundError
 from .storage import get_store
 
 # Terminal statuses that indicate job completion
@@ -145,6 +146,8 @@ def get_run_details(
     userid: str,
     runid: str,
     config: JobConfig | None = None,
+    *,
+    strict: bool = False,
 ) -> RunDetails | None:
     """Get run details from the object store.
 
@@ -152,6 +155,7 @@ def get_run_details(
         userid: User identifier
         runid: Run identifier
         config: Job configuration (uses default if None)
+        strict: Raise read errors so submit can distinguish them from a missing file.
 
     Returns:
         RunDetails object, or None if not found
@@ -159,11 +163,31 @@ def get_run_details(
     config = config or JobConfig.from_env()
     store = get_store(config)
 
+    details = None
     try:
         content = store.read_text(get_run_details_path(userid, runid))
-        return RunDetails.from_dict(json.loads(content))
+        details = RunDetails.from_dict(json.loads(content))
+    except ObjectNotFoundError:
+        pass
     except Exception:
-        return None
+        if strict:
+            raise
+
+    if details is not None and details.execution_id:
+        return details
+
+    # A submission can record its execution on the claim if run_details.json
+    # could not be updated after launch.
+    try:
+        receipt = store.read_text(keys.run_submission_key(userid, runid))
+        if receipt:
+            return RunDetails.from_dict(json.loads(receipt))
+    except ObjectNotFoundError:
+        pass
+    except Exception:
+        if strict:
+            raise
+    return details
 
 
 def update_run_details(

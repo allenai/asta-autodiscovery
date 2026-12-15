@@ -2,6 +2,8 @@
 
 from flask import Request
 
+from .providers._bearer import extract_bearer_token
+
 
 def parse_caller_credentials(request: Request) -> tuple[str | None, str | None]:
     """``(auth_token, account_id)`` a backend may use to identify an API request's caller.
@@ -12,5 +14,6 @@ def parse_caller_credentials(request: Request) -> tuple[str | None, str | None]:
     user = getattr(request, "auth_user", None)
     if user is not None and user.relayed:
         return None, user.account_id
-    parts = (request.headers.get("Authorization") or "").split()
-    return (parts[-1] if parts else None), None
+    if user is None or user.provider != "auth0":
+        return None, None
+    return extract_bearer_token(request), None

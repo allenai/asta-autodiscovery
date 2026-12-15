@@ -12,7 +12,7 @@ class AuthenticatedUser:
         - none:          "local"
         - trusted_header: the id the upstream names, after any configured prefix
 
-    `provider` is set by a ProviderChain to the provider that authenticated.
+    `provider` identifies the provider that authenticated the caller.
 
     `relayed` marks a request a trusted upstream authenticated and passed on: its
     bearer is the upstream's secret, never the caller's own token, so it must not be

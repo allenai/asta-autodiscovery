@@ -140,13 +140,11 @@ class AstaCreditsBackend:
             )
         if resp.status_code != 200:
             raise CreditsBackendError(f"user resolve returned {resp.status_code}")
-        try:
-            user_uuid = (resp.json().get("user") or {}).get("uuid")
-        except ValueError as e:
-            raise CreditsBackendError("user resolve returned invalid JSON") from e
-        if not user_uuid:
+        user = _json_object(resp, "user resolve").get("user")
+        user_uuid = user.get("uuid") if isinstance(user, dict) else None
+        if not isinstance(user_uuid, str) or not user_uuid:
             raise CreditsBackendError("user resolve response had no user id")
-        return str(user_uuid)
+        return user_uuid
 
     # -- CreditsBackend -----------------------------------------------------
     def balance(
@@ -162,15 +160,21 @@ class AstaCreditsBackend:
         resp = self._credits("GET", f"/v1/user/{user_uuid}/credits")
         if resp.status_code != 200:
             raise CreditsBackendError(f"credits balance returned {resp.status_code}")
-        for summary in resp.json().get("credits", []):
+        summaries = _json_object(resp, "credits balance").get("credits", [])
+        if not isinstance(summaries, list) or any(not isinstance(s, dict) for s in summaries):
+            raise CreditsBackendError("credits balance returned invalid credit summaries")
+        for summary in summaries:
             if summary.get("credit_type") == self.credit_type:
-                return Balance(
-                    granted=int(summary.get("granted_credits", 0)),
-                    consumed=int(summary.get("consumed_credits", 0)),
-                    pending=int(summary.get("pending_credits", 0)),
-                    available=int(summary.get("available_credits", 0)),
-                    account_id=user_uuid,
-                )
+                try:
+                    return Balance(
+                        granted=int(summary.get("granted_credits", 0)),
+                        consumed=int(summary.get("consumed_credits", 0)),
+                        pending=int(summary.get("pending_credits", 0)),
+                        available=int(summary.get("available_credits", 0)),
+                        account_id=user_uuid,
+                    )
+                except (TypeError, ValueError, OverflowError) as e:
+                    raise CreditsBackendError("credits balance returned an invalid amount") from e
         return Balance(0, 0, 0, 0, account_id=user_uuid)
 
     def reserve(
@@ -229,16 +233,15 @@ class AstaCreditsBackend:
             )
         if resp.status_code != 200:
             raise CreditsBackendError(f"reserve returned {resp.status_code}")
-        body = resp.json()
+        body = _json_object(resp, "reserve")
         if not _is_open_hold(body):
             raise CreditsBackendError(
                 f"reserve returned a {body.get('status')!r} reservation, not a new hold"
             )
-        return Reservation(
-            reservation_id=body.get("request_id", request_id),
-            credits=amount,
-            backend=self.name,
-        )
+        reservation_id = body.get("request_id", request_id)
+        if not isinstance(reservation_id, str) or not reservation_id:
+            raise CreditsBackendError("reserve returned an invalid reservation id")
+        return Reservation(reservation_id=reservation_id, credits=amount, backend=self.name)
 
     def settle(self, run_metadata: RunCreditsMetadata, experiments_completed: int) -> None:
         reservation_id = run_metadata.get("credits_reservation_id")
@@ -273,6 +276,16 @@ class AstaCreditsBackend:
         )
         if resp.status_code != 200:  # also 200 when it was already consumed or released
             raise CreditsBackendError(f"release returned {resp.status_code}")
+
+
+def _json_object(resp: requests.Response, operation: str) -> dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError as e:
+        raise CreditsBackendError(f"{operation} returned invalid JSON") from e
+    if not isinstance(body, dict):
+        raise CreditsBackendError(f"{operation} returned an unexpected JSON value")
+    return body
 
 
 def _error_code(resp: requests.Response) -> str | None:

@@ -252,44 +252,46 @@ def write_credit_hold_index(
     """
     store, _ = _store(config)
     store.write_text(
-        keys.credit_hold_index_key(jobid),
+        keys.credit_hold_index_key(userid, jobid),
         json.dumps({"runid": jobid, "userid": userid, "held_at": held_at}),
         content_type="application/json",
     )
 
 
-def delete_credit_hold_index(jobid: str, config: JobConfig | None = None) -> None:
-    """Remove a run's open-hold entry once its credits are settled.
+_LEGACY_CREDIT_HOLD_INDEX_PREFIX = "index/credit-holds/"
 
-    Args:
-        jobid: Job identifier
-        config: Configuration (uses default if None)
-    """
+
+def delete_credit_hold_index(userid: str, jobid: str, config: JobConfig | None = None) -> None:
+    """Remove this user's open-hold entry after settlement."""
     store, _ = _store(config)
     try:  # noqa: SIM105
-        store.delete(keys.credit_hold_index_key(jobid))
+        store.delete(keys.credit_hold_index_key(userid, jobid))
     except Exception:
-        pass  # Best-effort; entry may not exist
+        pass
+    legacy_key = f"{_LEGACY_CREDIT_HOLD_INDEX_PREFIX}{jobid}"
+    try:
+        if json.loads(store.read_text(legacy_key))["userid"] == userid:
+            store.delete(legacy_key)
+    except Exception:
+        pass
 
 
 def list_credit_hold_index(config: JobConfig | None = None) -> list[dict[str, str]]:
-    """Open-hold entries (``runid``, ``userid``, ``held_at``), oldest hold first.
-
-    Entries that cannot be read are skipped.
-
-    Args:
-        config: Configuration (uses default if None)
-    """
+    """Open holds, oldest first. Prefer user-scoped entries over older duplicates."""
     store, _ = _store(config)
-    entries: list[dict[str, str]] = []
-    for info in store.list(keys.CREDIT_HOLD_INDEX_PREFIX):
-        try:
-            entry = json.loads(store.read_text(info.key))
-        except Exception:
-            continue
-        if isinstance(entry, dict) and entry.get("runid") and entry.get("userid"):
-            entries.append(entry)
-    return sorted(entries, key=lambda e: e.get("held_at") or "")
+    entries: dict[tuple[str, str], dict[str, str]] = {}
+    for prefix in (_LEGACY_CREDIT_HOLD_INDEX_PREFIX, keys.CREDIT_HOLD_INDEX_PREFIX):
+        for info in store.list(prefix):
+            try:
+                entry = json.loads(store.read_text(info.key))
+            except Exception:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            userid, runid = entry.get("userid"), entry.get("runid")
+            if isinstance(userid, str) and userid and isinstance(runid, str) and runid:
+                entries[userid, runid] = entry
+    return sorted(entries.values(), key=lambda e: e.get("held_at") or "")
 
 
 def job_exists(userid: str, jobid: str, config: JobConfig | None = None) -> bool:

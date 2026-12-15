@@ -24,19 +24,27 @@ def _backend_name() -> str:
     return name
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=len(_BACKEND_NAMES))
 def _build(name: str) -> CreditsBackend:
     if name == "asta":
+        url = os.environ.get("ASTA_CREDITS_URL", "").strip()
+        token = os.environ.get("ASTA_CREDITS_TOKEN", "").strip()
+        if not url or not token:
+            raise ValueError(
+                "The asta credits backend requires ASTA_CREDITS_URL and ASTA_CREDITS_TOKEN"
+            )
+        ttl = int(
+            os.environ.get("ASTA_CREDITS_RESERVATION_TTL_SECONDS", DEFAULT_RESERVATION_TTL_SECONDS)
+        )
+        if ttl <= 0:
+            raise ValueError("ASTA_CREDITS_RESERVATION_TTL_SECONDS must be positive")
+
         live_url = os.environ.get("ASTA_CREDITS_LIVE_URL", "").strip()
         return AstaCreditsBackend(
             nora_base_url=os.environ.get("ASTA_BASE_URL", "https://asta.allen.ai"),
-            credits_base_url=os.environ["ASTA_CREDITS_URL"],
-            service_token=os.environ["ASTA_CREDITS_TOKEN"],
-            reservation_ttl_seconds=int(
-                os.environ.get(
-                    "ASTA_CREDITS_RESERVATION_TTL_SECONDS", DEFAULT_RESERVATION_TTL_SECONDS
-                )
-            ),
+            credits_base_url=url,
+            service_token=token,
+            reservation_ttl_seconds=ttl,
             more_credits_url=os.environ.get("ASTA_MORE_CREDITS_URL") or None,
             # A URL overrides the one derived from ASTA_BASE_URL; "none" turns live updates off.
             live_updates_url=live_url if live_url.lower() != "none" else None,

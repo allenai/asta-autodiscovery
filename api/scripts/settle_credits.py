@@ -3,8 +3,8 @@
 Run on a schedule (every 10 minutes) when ``CREDITS_BACKEND=asta``. The API
 settles a run as soon as a status check sees it end, so this sweep is for runs
 that ended while no one was watching: success, failure, timeout, or a crashed
-job. It reads only the open-hold index (``index/credit-holds/``), refreshes each
-run's status from the job backend, and settles the ones that have ended.
+job. It reads the user-scoped open-hold index and any legacy entries, refreshes
+each run's status from the job backend, and settles the ones that have ended.
 
 Settlement is idempotent, so overlapping sweeps are safe. A hold that is never
 settled expires in the credits service, uncharged.

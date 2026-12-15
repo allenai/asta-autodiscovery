@@ -8,15 +8,17 @@ import pytest
 # api/requirements.txt, but a bare `uv run pytest` skips this module.
 flask = pytest.importorskip("flask")
 
-from autodiscovery_jobs import DatalibDir  # noqa: E402
+from autodiscovery_jobs import DatalibDir, JobConfig  # noqa: E402
 from runs import runs_api  # noqa: E402
 from user import user_api  # noqa: E402
 from utils.auth.models import AuthenticatedUser  # noqa: E402
 
 
 @pytest.fixture
-def manager():
-    return MagicMock()
+def manager(tmp_path):
+    manager = MagicMock()
+    manager.config = JobConfig(storage_backend="local", storage_dir=str(tmp_path))
+    return manager
 
 
 @pytest.fixture

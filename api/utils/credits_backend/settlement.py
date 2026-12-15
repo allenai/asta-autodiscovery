@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from autodiscovery_jobs import JobConfig
+from autodiscovery_jobs.backends import get_backend
 from autodiscovery_jobs.persistence import (
     count_experiment_results,
     delete_credit_hold_index,
@@ -12,6 +13,7 @@ from autodiscovery_jobs.persistence import (
     write_credit_hold_index,
 )
 from autodiscovery_jobs.run_details import (
+    TERMINAL_STATUSES,
     RunCreditsMetadata,
     RunDetails,
     get_run_details,
@@ -20,6 +22,7 @@ from autodiscovery_jobs.run_details import (
 )
 
 from . import backend_for_run
+from .base import CreditsBackendError
 
 logger = logging.getLogger(__name__)
 
@@ -33,17 +36,13 @@ def needs_settlement(credits_metadata: RunCreditsMetadata | None) -> bool:
 def record_hold(
     userid: str, runid: str, credits_metadata: RunCreditsMetadata, config: JobConfig | None = None
 ) -> None:
-    """Index a just-submitted run's open hold so the settlement sweep can find it.
-
-    Best-effort: without the entry, the hold is still settled when the API sees
-    the run end, and otherwise expires in the credits service, uncharged.
-    """
+    """Require an index entry before dispatching a run with an external hold."""
     if not needs_settlement(credits_metadata):
         return
     try:
         write_credit_hold_index(runid, userid, datetime.now(UTC).isoformat(), config)
-    except Exception as e:  # noqa: BLE001
-        logger.error(f"Could not index the credits hold for {userid}/{runid}: {e}")
+    except Exception as e:
+        raise CreditsBackendError("Could not index the run's credit hold") from e
 
 
 def settle_run(userid: str, runid: str, config: JobConfig | None = None) -> bool:
@@ -59,9 +58,14 @@ def settle_run(userid: str, runid: str, config: JobConfig | None = None) -> bool
         return False
     metadata: RunCreditsMetadata = details.credits or {}
     if not needs_settlement(metadata):
-        delete_credit_hold_index(runid, config)
+        delete_credit_hold_index(userid, runid, config)
         return True
     try:
+        if details.status in {"CANCELLED", "DELETED"} and details.execution_id:
+            backend = get_backend(config or JobConfig.from_env())
+            status = backend.get_job_status(details.execution_id)
+            if status.get("phase", status.get("status")) not in TERMINAL_STATUSES:
+                return False
         completed = count_experiment_results(userid=userid, jobid=runid, config=config)
         backend_for_run(metadata).settle(metadata, completed)
     except Exception as e:  # noqa: BLE001 - the sweep retries; the hold expires as a backstop
@@ -73,7 +77,7 @@ def settle_run(userid: str, runid: str, config: JobConfig | None = None) -> bool
         "credits_experiments_charged": completed,
     }
     update_run_details(userid, runid, {"credits": settled_metadata}, config)
-    delete_credit_hold_index(runid, config)
+    delete_credit_hold_index(userid, runid, config)
     return True
 
 
@@ -107,7 +111,8 @@ def sweep_open_holds(
         try:
             details = refresh_run_status(userid, runid, config)
             if details is not None and (
-                details.is_finished or not needs_settlement(details.credits)
+                (details.is_finished and (details.execution_id or details.credits))
+                or (details.execution_id and not needs_settlement(details.credits))
             ):
                 if settle_run(userid, runid, config):
                     counts["settled"] += 1
@@ -121,7 +126,7 @@ def sweep_open_holds(
             outcome = "failed"
         if cutoff is not None and _held_before(entry, cutoff):
             logger.warning(f"Dropping {userid}/{runid}: its credits hold has expired unsettled")
-            delete_credit_hold_index(runid, config)
+            delete_credit_hold_index(userid, runid, config)
             outcome = "dropped"
         counts[outcome] += 1
     return counts

@@ -1,4 +1,4 @@
-// Run pricing, mirrored from `credits_for_experiments` in api/utils/credits_backend.py.
+// Run pricing, mirrored from `credits_for_experiments` in api/utils/credits_backend/asta.py.
 // The API enforces it; the UI only uses it to preview a run's cost and cap the form.
 // Keep the two in step.
 

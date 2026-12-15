@@ -247,5 +247,28 @@ def test_caller_credentials_never_pass_on_a_relayed_bearer():
     assert parse_caller_credentials(request(relayed)) == (None, ASTA_USER)
     unnamed = AuthenticatedUser(sub="idp|1", relayed=True)
     assert parse_caller_credentials(request(unnamed)) == (None, None)
-    direct = AuthenticatedUser(sub="idp|1")
+    direct = AuthenticatedUser(sub="idp|1", provider="auth0")
     assert parse_caller_credentials(request(direct)) == ("some-token", None)
+    local = AuthenticatedUser(sub="file|1", provider="password_file")
+    assert parse_caller_credentials(request(local)) == (None, None)
+    assert parse_caller_credentials(request(None)) == (None, None)
+
+
+@pytest.mark.parametrize("count", [4, 25])
+def test_bad_credits_service_json_errors_are_fail_closed(count):
+    bad_response = _resp(200)
+    bad_response.json.side_effect = ValueError("malformed JSON")
+    backend, _ = _asta(USER, bad_response)
+
+    with pytest.raises(CreditsBackendError, match="invalid JSON"):
+        backend.reserve("sub", "run", count, "tok", None)
+
+
+def test_asta_backend_requires_service_configuration(monkeypatch):
+    _build.cache_clear()
+    monkeypatch.setenv("CREDITS_BACKEND", "asta")
+    monkeypatch.delenv("ASTA_CREDITS_URL", raising=False)
+    monkeypatch.setenv("ASTA_CREDITS_TOKEN", "unused")
+
+    with pytest.raises(ValueError, match="requires ASTA_CREDITS_URL"):
+        get_credits_backend()

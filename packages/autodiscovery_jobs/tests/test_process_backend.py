@@ -139,9 +139,7 @@ def test_cancel_and_concurrency_limit(process_config, monkeypatch):
         backend.run_job("testuser", "job2", n_experiments=2)
 
     backend.cancel_job(execution_id)
-    status = backend.get_job_status(execution_id)
-
-    assert status["phase"] == "CANCELLED"
+    status = wait_for_phase(backend, execution_id, "CANCELLED")
     assert status["completion_time"]
     # The slot is free again.
     second = backend.run_job("testuser", "job2", n_experiments=2)

@@ -1,5 +1,6 @@
 """Settling credits holds: the open-hold index, the scheduled sweep, and the API paths."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -116,3 +117,17 @@ def test_only_external_holds_are_indexed(local_store):
     settlement.record_hold("u", "asta", HOLD)
 
     assert _indexed() == {"asta"}
+
+
+def test_the_sweep_keeps_open_holds_for_different_users_with_the_same_run_id(local_store, backend):
+    local_store.write_text(
+        "index/credit-holds/shared-id",
+        json.dumps({"runid": "shared-id", "userid": "u", "held_at": NOW}),
+    )
+    _run(local_store, "shared-id", "SUCCEEDED")
+    update_run_details("other", "shared-id", {"status": "RUNNING", "credits": HOLD})
+    write_credit_hold_index("shared-id", "other", NOW)
+
+    assert settlement.sweep_open_holds()["settled"] == 1
+    assert [entry["userid"] for entry in list_credit_hold_index()] == ["other"]
+    backend.settle.assert_called_once()

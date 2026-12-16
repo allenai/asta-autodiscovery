@@ -2,7 +2,7 @@ from autodiscovery_jobs.credits.base import Balance, CreditsAccountError
 from flask import Blueprint, current_app, jsonify, request
 from utils.auth import get_auth_provider, requires_auth
 from utils.auth.credentials import parse_caller_credentials
-from utils.credits_backend import get_credits_backend
+from utils.credits_backend import backend_is_explicit, get_credits_backend
 
 from .models import UserCreditsModel
 
@@ -94,6 +94,7 @@ def create() -> Blueprint:
             account_id=user_credits.account_id,
             account_error=account_error,
             backend=backend.name,
+            backend_explicit=backend_is_explicit(),
             experiments_per_credit=backend.experiments_per_credit,
             more_credits_url=backend.more_credits_url,
             live_updates_url=backend.live_updates_url,

@@ -9,7 +9,7 @@ import pytest
 from autodiscovery_jobs.credits.asta import asta_backend_from_env
 from utils.auth.credentials import parse_caller_credentials
 from utils.auth.models import AuthenticatedUser
-from utils.credits_backend import _build, get_credits_backend
+from utils.credits_backend import _build, backend_is_explicit, get_credits_backend
 
 ASTA_USER = "5f0c2a8e-1b7d-4c8e-9a51-3d2b6f0e7a14"
 
@@ -34,6 +34,22 @@ def test_backend_selection(monkeypatch):
     monkeypatch.setenv("CREDITS_BACKEND", "bogus")
     with pytest.raises(ValueError):
         get_credits_backend()
+
+
+@pytest.mark.parametrize(
+    ("credits_backend", "explicit"),
+    [(None, False), ("  ", False), ("legacy", True), ("asta", True)],
+)
+def test_the_backend_is_explicit_only_when_credits_backend_is_set(
+    monkeypatch, credits_backend, explicit
+):
+    """The UI shows the credits-change banner only when this is true."""
+    monkeypatch.setenv("CREDITS_ENABLED", "true")
+    if credits_backend is None:
+        monkeypatch.delenv("CREDITS_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("CREDITS_BACKEND", credits_backend)
+    assert backend_is_explicit() is explicit
 
 
 def test_asta_backend_requires_the_credits_url(monkeypatch):

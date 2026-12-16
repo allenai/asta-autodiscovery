@@ -38,3 +38,8 @@ def _build(name: str) -> CreditsBackend:
 
 def get_credits_backend() -> CreditsBackend:
     return _build(_backend_name())
+
+
+def backend_is_explicit() -> bool:
+    """Whether ``CREDITS_BACKEND`` chose the backend, rather than ``CREDITS_ENABLED``."""
+    return bool(os.environ.get("CREDITS_BACKEND", "").strip())

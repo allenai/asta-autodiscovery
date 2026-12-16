@@ -15,11 +15,16 @@ const MESSAGES: Record<string, string> = {
     asta: 'AutoDiscovery sessions now use your Asta credits.',
 };
 
-/** A dismissible notice, for signed-in users with credits, that credits are moving to Asta. */
+/**
+ * A dismissible notice, for signed-in users with credits, that credits are moving to Asta.
+ *
+ * Shown only when the deployment sets CREDITS_BACKEND, as one moving to Asta credits
+ * does. Deployments that only turn on their own credits with CREDITS_ENABLED never see it.
+ */
 export function CreditsChangeBanner() {
     const { isAuthenticated } = useAuth0();
     const { credits } = useViewerCredits();
-    const backend = credits?.backend;
+    const backend = credits?.backend_explicit ? credits.backend : undefined;
     const message = backend ? MESSAGES[backend] : undefined;
 
     // Hidden until localStorage is read, so a dismissed banner never flashes in.

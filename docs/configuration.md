@@ -67,8 +67,9 @@ a submission that would exceed the user's remaining credits is rejected with `40
 `CREDITS_BACKEND` picks where credits come from: `none`, `legacy` (the budget above), or `asta`
 (Ai2's hosted Asta credits, shared with the rest of Asta). When it is unset, `CREDITS_ENABLED`
 picks `legacy` or `none`. Setting it also shows signed-in users a dismissible banner about the
-move to Asta credits: that sessions will soon use them under `legacy`, and that they now do under
-`asta`. Deployments that set only `CREDITS_ENABLED` never show it.
+move to Asta credits: that sessions will soon use them under `legacy` (on the date
+`ASTA_CREDITS_START_DATE` gives, if set), and that they now do under `asta`. Deployments that set
+only `CREDITS_ENABLED` never show it.
 
 With `asta`, 1 credit = 10 experiments, rounded to the nearest credit per run, so runs of up to 4
 experiments are free for users who have credits left. A submission holds the run's estimate.
@@ -90,6 +91,7 @@ its submissions are refused with `403`.
 | --- | --- | --- | --- |
 | `CREDITS_ENABLED` | No | `false` | Track and enforce per-user experiment credits (`true`/`1`/`yes` to enable). |
 | `CREDITS_BACKEND` | No | *(from `CREDITS_ENABLED`)* | `none`, `legacy`, or `asta`. Setting it to `legacy` or `asta` shows the Asta credits banner. |
+| `ASTA_CREDITS_START_DATE` | No | *(none)* | The day (`YYYY-MM-DD`) this deployment switches to Asta credits. Under `CREDITS_BACKEND=legacy` the banner names it instead of saying "soon", until the day passes. |
 | `ASTA_CREDITS_URL` | asta | *(none)* | Base URL of the Asta credits service. |
 | `ASTA_CREDITS_TOKEN` | No | *(none)* | Service token for the Asta credits service, sent as a bearer token. Without one, requests carry no `Authorization` header, which works only while the service accepts unauthenticated callers. It can hold and charge any user's credits, so treat it as a secret. |
 | `ASTA_CREDITS_RESERVATION_TTL_SECONDS` | No | `604800` (7 days) | How long a run's hold lasts before the credits service returns it uncharged. Keep it longer than the longest run. |

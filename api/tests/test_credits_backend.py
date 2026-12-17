@@ -9,7 +9,12 @@ import pytest
 from autodiscovery_jobs.credits.asta import asta_backend_from_env
 from utils.auth.credentials import parse_caller_credentials
 from utils.auth.models import AuthenticatedUser
-from utils.credits_backend import _build, backend_is_explicit, get_credits_backend
+from utils.credits_backend import (
+    _build,
+    asta_credits_start_date,
+    backend_is_explicit,
+    get_credits_backend,
+)
 
 ASTA_USER = "5f0c2a8e-1b7d-4c8e-9a51-3d2b6f0e7a14"
 
@@ -50,6 +55,19 @@ def test_the_backend_is_explicit_only_when_credits_backend_is_set(
     else:
         monkeypatch.setenv("CREDITS_BACKEND", credits_backend)
     assert backend_is_explicit() is explicit
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, None), ("", None), (" 2027-01-12 ", "2027-01-12"), ("next month", None)],
+)
+def test_the_asta_credits_start_date_is_an_iso_date_or_nothing(monkeypatch, value, expected):
+    """The banner names this date; a value it can't read falls back to "soon"."""
+    if value is None:
+        monkeypatch.delenv("ASTA_CREDITS_START_DATE", raising=False)
+    else:
+        monkeypatch.setenv("ASTA_CREDITS_START_DATE", value)
+    assert asta_credits_start_date() == expected
 
 
 def test_asta_backend_requires_the_credits_url(monkeypatch):

@@ -129,6 +129,7 @@ def test_credits_get_the_named_account_and_never_the_secret(
         monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", account_header)
         reset_auth_provider()
     monkeypatch.setenv("CREDITS_BACKEND", "asta")
+    monkeypatch.setenv("ASTA_CREDITS_START_DATE", "2027-01-12")
     backend = _credits_backend()
 
     with patch.object(user_api, "get_credits_backend", return_value=backend):
@@ -145,6 +146,7 @@ def test_credits_get_the_named_account_and_never_the_secret(
             "account_error": None,
             "backend": "asta",
             "backend_explicit": True,
+            "asta_credits_start_date": "2027-01-12",
             "experiments_per_credit": 10,
             "more_credits_url": None,
             "live_updates_url": None,

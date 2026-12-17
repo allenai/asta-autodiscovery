@@ -92,6 +92,7 @@ class Auth0Provider(AuthProvider):
             name=payload.get("name"),
             picture=payload.get("picture"),
             email_verified=payload.get("email_verified"),
+            provider=self.name,
         )
 
     def user_profile(self, request, user: AuthenticatedUser) -> dict:

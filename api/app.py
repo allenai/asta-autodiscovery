@@ -10,6 +10,7 @@ from root import root_api
 from runs import runs_api
 from user import user_api
 from utils import error, glog, userid_logging
+from utils.credits_backend import get_credits_backend
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -25,6 +26,7 @@ def create_app() -> ProxyFix:
     # Refuse to start without a chosen model. There is no default, and without
     # this the stack would come up only to fail on the first submitted run.
     check_model_config()
+    get_credits_backend()
 
     app = Flask("api")
     userid_logging.instrument(app, logging.root)

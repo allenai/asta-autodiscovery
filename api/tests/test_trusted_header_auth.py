@@ -1,5 +1,7 @@
 """AUTH_PROVIDER=trusted_header,password_file: the chain, the trusted upstream, and `me`."""
 
+from unittest.mock import ANY, MagicMock, patch
+
 import pytest
 
 # Flask is an api/ dependency, not a workspace one: `make test` layers in
@@ -16,6 +18,7 @@ from utils.auth.factory import get_auth_provider  # noqa: E402
 
 SECRET = "upstream-secret"
 USER = "idp|1234567890"
+ASTA_USER = "5f0c2a8e-1b7d-4c8e-9a51-3d2b6f0e7a14"
 
 
 def _relayed(**named) -> dict:
@@ -52,6 +55,7 @@ def client(tmp_path, monkeypatch):
         ({"AUTH_PROVIDER": "password_file,trusted_header"}, "must come last"),
         ({"AUTH_TRUSTED_HEADER_SECRET": ""}, "AUTH_TRUSTED_HEADER_SECRET"),
         ({"AUTH_TRUSTED_HEADER_USER": "X User"}, "not a header name"),
+        ({"AUTH_TRUSTED_HEADER_ACCOUNT": "X Account"}, "not a header name"),
     ],
 )
 def test_config_errors(client, monkeypatch, env, reason):
@@ -103,3 +107,86 @@ def test_refused(client, headers):
 
 def test_me_needs_a_caller(client):
     assert client.get("/api/runs/me/list").status_code == 401
+
+
+def _credits_backend(**attrs):
+    from autodiscovery_jobs.credits.base import Balance
+
+    backend = MagicMock(name="asta", experiments_per_credit=10)
+    backend.configure_mock(name="asta", more_credits_url=None, live_updates_url=None, **attrs)
+    backend.balance.return_value = Balance(5, 0, 0, 5, account_id=ASTA_USER)
+    return backend
+
+
+@pytest.mark.parametrize(
+    ("account_header", "named"),
+    [("X-Forwarded-Account", ASTA_USER), ("   ", None), (None, None)],
+)
+def test_credits_get_the_named_account_and_never_the_secret(
+    client, monkeypatch, account_header, named
+):
+    if account_header is not None:
+        monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", account_header)
+        reset_auth_provider()
+    monkeypatch.setenv("CREDITS_BACKEND", "asta")
+    backend = _credits_backend()
+
+    with patch.object(user_api, "get_credits_backend", return_value=backend):
+        got = client.get("/api/user/me/credits", headers=_relayed(user=USER, account=ASTA_USER))
+
+    assert got.status_code == 200
+    assert got.get_json() == {
+        "credits": {
+            "granted": 5,
+            "consumed": 0,
+            "pending": 0,
+            "available": 5,
+            "account_id": ASTA_USER,
+            "account_error": None,
+            "backend": "asta",
+            "backend_explicit": True,
+            "experiments_per_credit": 10,
+            "more_credits_url": None,
+            "live_updates_url": None,
+        }
+    }
+    backend.balance.assert_called_once_with(
+        userid=USER, auth_token=None, config=ANY, account_id=named
+    )
+    assert SECRET not in repr(backend.balance.call_args)
+
+
+def test_a_relayed_submit_holds_credits_on_the_named_account(client, monkeypatch, tmp_path):
+    from autodiscovery_jobs.credits.base import Reservation
+
+    monkeypatch.setenv("AUTH_TRUSTED_HEADER_ACCOUNT", "X-Forwarded-Account")
+    reset_auth_provider()
+    manager = JobManager()
+    manager.create_job(USER, "run-1")
+    (tmp_path / "data.csv").write_text("a\n1\n")
+    manager.upload_dataset(USER, "run-1", str(tmp_path / "data.csv"))
+    manager.upload_metadata(
+        USER, "run-1", {"name": "Paid", "datasets": [{"name": "data.csv"}], "n_experiments": 25}
+    )
+    backend = _credits_backend()
+    backend.reserve.return_value = Reservation("r-1", 3, "asta")
+
+    with (
+        patch.object(runs_api, "get_credits_backend", return_value=backend),
+        patch.object(JobManager, "run_job", return_value="exec-1"),
+    ):
+        submitted = client.post(
+            "/api/runs/submit",
+            json={"runid": "run-1"},
+            headers=_relayed(user=USER, account=ASTA_USER),
+        )
+
+    assert submitted.status_code == 200
+    backend.reserve.assert_called_once_with(
+        userid=USER,
+        runid="run-1",
+        n_experiments=25,
+        auth_token=None,
+        config=ANY,
+        account_id=ASTA_USER,
+    )

@@ -11,14 +11,25 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from . import keys
 from .config import JobConfig
+from .exceptions import ObjectNotFoundError
 from .storage import get_store
 
 # Terminal statuses that indicate job completion
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "DELETED"}
+
+
+class RunCreditsMetadata(TypedDict, total=False):
+    """Persisted credit hold and settlement fields, including partial older records."""
+
+    credits_backend: str
+    credits_reservation_id: str | None
+    credits_reserved: int
+    credits_settled_at: str
+    credits_experiments_charged: int
 
 
 @dataclass
@@ -32,6 +43,7 @@ class RunDetails:
         status_checked_at: ISO timestamp of last status check
         finished_at_raw: ISO timestamp when job finished (terminal status)
         origin_url: Base URL where the run was submitted from (e.g., https://asta.allenai.org)
+        credits: Credits-backend hold for the run (backend, reservation id, settlement)
     """
 
     execution_id: str | None = None
@@ -40,6 +52,7 @@ class RunDetails:
     status_checked_at: str | None = None
     finished_at_raw: str | None = field(default=None, metadata={"json_key": "finished_at"})
     origin_url: str | None = None
+    credits: RunCreditsMetadata | None = None
 
     @property
     def finished_at(self) -> datetime | None:
@@ -62,6 +75,7 @@ class RunDetails:
             "status_checked_at": self.status_checked_at,
             "finished_at": self.finished_at_raw,
             "origin_url": self.origin_url,
+            "credits": self.credits,
         }
 
     @classmethod
@@ -73,6 +87,7 @@ class RunDetails:
             status=data.get("status", "CREATED"),
             status_checked_at=data.get("status_checked_at"),
             finished_at_raw=data.get("finished_at"),
+            credits=data.get("credits"),
             origin_url=data.get("origin_url"),
         )
 
@@ -131,6 +146,8 @@ def get_run_details(
     userid: str,
     runid: str,
     config: JobConfig | None = None,
+    *,
+    strict: bool = False,
 ) -> RunDetails | None:
     """Get run details from the object store.
 
@@ -138,6 +155,7 @@ def get_run_details(
         userid: User identifier
         runid: Run identifier
         config: Job configuration (uses default if None)
+        strict: Raise read errors so submit can distinguish them from a missing file.
 
     Returns:
         RunDetails object, or None if not found
@@ -145,11 +163,31 @@ def get_run_details(
     config = config or JobConfig.from_env()
     store = get_store(config)
 
+    details = None
     try:
         content = store.read_text(get_run_details_path(userid, runid))
-        return RunDetails.from_dict(json.loads(content))
+        details = RunDetails.from_dict(json.loads(content))
+    except ObjectNotFoundError:
+        pass
     except Exception:
-        return None
+        if strict:
+            raise
+
+    if details is not None and details.execution_id:
+        return details
+
+    # A submission can record its execution on the claim if run_details.json
+    # could not be updated after launch.
+    try:
+        receipt = store.read_text(keys.run_submission_key(userid, runid))
+        if receipt:
+            return RunDetails.from_dict(json.loads(receipt))
+    except ObjectNotFoundError:
+        pass
+    except Exception:
+        if strict:
+            raise
+    return details
 
 
 def update_run_details(

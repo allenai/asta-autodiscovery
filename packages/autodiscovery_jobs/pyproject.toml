@@ -12,6 +12,7 @@ dependencies = [
     "google-cloud-run>=0.11.0",
     "google-cloud-logging>=3.0.0",
     "docker>=7.0",
+    "requests>=2.32",
 ]
 
 [project.optional-dependencies]

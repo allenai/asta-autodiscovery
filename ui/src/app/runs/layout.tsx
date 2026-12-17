@@ -7,6 +7,7 @@ import { IconAutoDSLogo } from '@/icons/Logo';
 import { Header } from '@/components/Header';
 import { UserMenuFooter } from '@/components/UserMenuFooter';
 import { useAuth0 } from '@/contexts/Auth0Context';
+import { CreditsChangeBanner } from '@/components/CreditsChangeBanner';
 import { mkLogoTrackAttrs } from '@/analytics/run';
 import { scrollbarStyles } from '@/utils/scrollbar';
 import { RunBookmarksProvider } from '@/contexts/RunBookmarksContext';
@@ -65,6 +66,7 @@ export default function RunsLayout({ children }: { children: React.ReactNode }) 
                         {/* Main content */}
                         <MainContent>
                             <Header />
+                            <CreditsChangeBanner />
                             <ScrollArea>
                                 <ScrollContainer>
                                     <ScrollContent $isHomepage={isHomepage}>

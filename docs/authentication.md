@@ -101,6 +101,16 @@ carry exactly one of them, and the prefix keeps the kinds apart:
 AUTH_TRUSTED_HEADER_USER=X-Forwarded-User,X-Forwarded-Service=service:
 ```
 
+The request's bearer is the upstream's secret, not the caller's own token, so nothing that
+needs the caller's token can use it. In particular, [Asta credits](configuration.md#experiment-credits)
+can't look up the caller's Asta account from it. An upstream that knows the account names it in
+another header, which `AUTH_TRUSTED_HEADER_ACCOUNT` gives. That header is optional on each
+request and, like the user header, trusted only alongside the secret:
+
+```bash
+AUTH_TRUSTED_HEADER_ACCOUNT=X-Forwarded-Account
+```
+
 Callers authenticated this way hold no permissions: they get the default upload limit and
 no admin access.
 

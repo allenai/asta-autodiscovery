@@ -47,9 +47,9 @@ from .base import JobBackend, build_job_args
 _ENGINE_MODULE = "autodiscovery.run"
 
 # Runs the job, then records its exit status beside it. ``exec`` is avoided so
-# the shell outlives the job to write the file; the job is in the shell's
-# process group, so cancelling the group stops both.
-_EXIT_STATUS_WRAPPER = '"$@"; echo $? > "$AUTODISCOVERY_EXIT_STATUS_FILE"'
+# the shell records the exit status after the engine stops. It traps SIGTERM
+# so group cancellation can stop the engine without ending the wait early.
+_EXIT_STATUS_WRAPPER = 'trap ":" TERM; "$@"; echo $? > "$AUTODISCOVERY_EXIT_STATUS_FILE"'
 
 _STATE_FILE = "state.json"
 _LOG_FILE = "job.log"
@@ -141,20 +141,20 @@ class ProcessBackend(JobBackend):
         state = self._read_state(execution_id)
         exit_code = self._read_exit_code(execution_id)
 
-        if state.get("cancel_time"):
+        if exit_code is None and _pid_is_running(int(state["pid"])):
+            phase = "RUNNING"
+        elif state.get("cancel_time"):
             phase = "CANCELLED"
         elif exit_code is not None:
             phase = "SUCCEEDED" if exit_code == 0 else "FAILED"
-        elif _pid_is_running(int(state["pid"])):
-            phase = "RUNNING"
         else:
             # Gone without recording an exit status: killed from outside, or the
             # host restarted.
             phase = "FAILED"
 
-        completion_time = state.get("cancel_time")
-        if completion_time is None and phase != "RUNNING":
-            completion_time = self._completion_time(execution_id)
+        completion_time = None
+        if phase != "RUNNING":
+            completion_time = self._completion_time(execution_id) or state.get("cancel_time")
 
         return {
             "name": execution_id,

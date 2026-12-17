@@ -34,6 +34,9 @@ from time import monotonic
 from typing import Any, NamedTuple
 
 from autodiscovery_jobs import JobConfig
+
+# Shared with the credits backends in autodiscovery_jobs; imported from here too.
+from autodiscovery_jobs.credits.base import InsufficientCreditsError
 from autodiscovery_jobs.persistence import (
     count_experiment_results,
     get_job_args,
@@ -100,24 +103,6 @@ class UserCredits(NamedTuple):
     consumed: int
     pending: int
     available: int
-
-
-class InsufficientCreditsError(Exception):
-    """Raised when user does not have sufficient credits for an operation.
-
-    Attributes:
-        requested: Number of credits requested
-        available: Number of credits available
-        message: Descriptive error message
-    """
-
-    def __init__(self, requested: int, available: int):
-        self.requested = requested
-        self.available = available
-        self.message = (
-            f"Insufficient credits: requested {requested}, but only {available} available"
-        )
-        super().__init__(self.message)
 
 
 class InvalidExperimentCountError(Exception):
@@ -406,13 +391,7 @@ def check_experiment_limits(
         ... except InsufficientCreditsError as e:
         ...     print(f"No credits: {e.message}")
     """
-    # Validation 1: Check n_experiments > 0
-    if n_experiments <= 0:
-        raise InvalidExperimentCountError(requested=n_experiments)
-
-    # Validation 2: Check n_experiments <= DEFAULT_EXPERIMENT_LIMIT
-    if n_experiments > DEFAULT_EXPERIMENT_LIMIT:
-        raise ExperimentLimitExceededError(requested=n_experiments, limit=DEFAULT_EXPERIMENT_LIMIT)
+    validate_experiment_count(n_experiments)
 
     # Validation 3: Check sufficient credits
     if not credits_enabled():
@@ -424,3 +403,14 @@ def check_experiment_limits(
         raise InsufficientCreditsError(requested=n_experiments, available=credits.available)
 
     return credits
+
+
+def validate_experiment_count(n_experiments: int) -> None:
+    """Validate the per-run experiment count, independent of any credits backend."""
+    # Validation 1: Check n_experiments > 0
+    if n_experiments <= 0:
+        raise InvalidExperimentCountError(requested=n_experiments)
+
+    # Validation 2: Check n_experiments <= DEFAULT_EXPERIMENT_LIMIT
+    if n_experiments > DEFAULT_EXPERIMENT_LIMIT:
+        raise ExperimentLimitExceededError(requested=n_experiments, limit=DEFAULT_EXPERIMENT_LIMIT)

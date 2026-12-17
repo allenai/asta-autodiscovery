@@ -1,6 +1,10 @@
+from autodiscovery_jobs.credits.base import Balance, CreditsAccountError
 from flask import Blueprint, current_app, jsonify, request
 from utils.auth import get_auth_provider, requires_auth
-from utils.credits import credits_enabled, get_cached_user_credits
+from utils.auth.credentials import parse_caller_credentials
+from utils.credits_backend import backend_is_explicit, get_credits_backend
+
+from .models import UserCreditsModel
 
 # Import autodiscovery_jobs when available
 try:
@@ -52,29 +56,50 @@ def create() -> Blueprint:
     def get_viewer_credits():
         """Get the number of credits for the authenticated user.
 
-        ``credits`` is ``null`` when credit tracking is disabled.
+        ``credits`` is ``null`` when credit tracking is disabled. When the backend
+        cannot identify the user, ``credits.account_error`` says why and the
+        balance reads as zero. ``account_id`` and ``live_updates_url`` let the UI
+        subscribe to balance changes when the backend pushes them.
         """
         user_id = request.user.get("sub")
-        if not credits_enabled():
+        backend = get_credits_backend()
+        if backend.name == "none":
             return jsonify({"credits": None}), 200
 
+        account_error = None
         try:
             job_manager = get_job_manager()
-            user_credits = get_cached_user_credits(userid=user_id, config=job_manager.config)
-
-            return jsonify(
-                {
-                    "credits": {
-                        "granted": user_credits.granted,
-                        "consumed": user_credits.consumed,
-                        "pending": user_credits.pending,
-                        "available": user_credits.available,
-                    }
-                }
-            ), 200
+            auth_token, account_id = parse_caller_credentials(request)
+            user_credits = backend.balance(
+                userid=user_id,
+                auth_token=auth_token,
+                config=job_manager.config,
+                account_id=account_id,
+            )
+            if user_credits is None:
+                return jsonify({"credits": None}), 200
+        except CreditsAccountError as e:
+            current_app.logger.warning(f"Credits backend could not identify {user_id}: {e}")
+            user_credits = Balance(granted=0, consumed=0, pending=0, available=0)
+            account_error = e.user_message
         except Exception as e:
             current_app.logger.error(f"Failed to fetch credits for user {user_id}: {str(e)}")
             return jsonify({"error": f"Failed to fetch credits: {str(e)}"}), 500
+
+        credits = UserCreditsModel(
+            granted=user_credits.granted,
+            consumed=user_credits.consumed,
+            pending=user_credits.pending,
+            available=user_credits.available,
+            account_id=user_credits.account_id,
+            account_error=account_error,
+            backend=backend.name,
+            backend_explicit=backend_is_explicit(),
+            experiments_per_credit=backend.experiments_per_credit,
+            more_credits_url=backend.more_credits_url,
+            live_updates_url=backend.live_updates_url,
+        )
+        return jsonify({"credits": credits.model_dump()}), 200
 
     @api.route("/me/datalib", methods=["GET"])
     @requires_auth()

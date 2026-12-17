@@ -30,6 +30,37 @@ See [INFRASTRUCTURE.md](../INFRASTRUCTURE.md) for Cloud Run job and scheduler cr
 
 ---
 
+## settle_credits.py
+
+Settles the Asta credits held for runs that ended while no one was watching. Run it every
+10 minutes when `CREDITS_BACKEND=asta`; see
+[Experiment credits](../docs/configuration.md#experiment-credits).
+
+**What it does:**
+- Reads the index of open credit holds, not every run
+- Refreshes each indexed run's status from the job backend
+- Charges finished runs for the experiments they completed and returns the rest of the hold
+- Drops entries whose hold has already expired in the credits service, uncharged
+
+Settlement is idempotent, so overlapping runs are safe. With any other credits backend there
+are no open holds, so the job can be scheduled before switching to `asta`.
+
+It needs the same store and job backend settings as the API (`STORAGE_BACKEND`, `GCS_BUCKET`,
+`JOB_BACKEND`, and the Cloud Run job settings), plus `ASTA_CREDITS_URL`, `ASTA_BASE_URL`, and
+`ASTA_CREDITS_TOKEN` when the credits service requires one.
+
+### Local Usage
+
+```bash
+# Sweep open holds
+uv run python scripts/settle_credits.py
+
+# Rebuild the index from every run first (recovery only: reads every run)
+uv run python scripts/settle_credits.py --reindex
+```
+
+---
+
 ## purge_user_data.py
 
 Permanently erases one user's data to satisfy a GDPR "right to be forgotten"

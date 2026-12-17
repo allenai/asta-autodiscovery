@@ -62,8 +62,13 @@ interface RunSetupProps {
 export default function RunSetup({ runid, onSubmitSuccess }: RunSetupProps) {
     const {
         settings,
-        creditsAvailable,
+        creditsAfterRun,
         creditsEnabled,
+        experimentsPerCredit,
+        freeExperiments,
+        outOfCredits,
+        creditsAccountError,
+        moreCreditsUrl,
         fileUploads,
         maxFileSize,
         fieldErrors,
@@ -352,7 +357,14 @@ export default function RunSetup({ runid, onSubmitSuccess }: RunSetupProps) {
                         {creditsEnabled && (
                             <>
                                 {' '}
-                                (<strong>1 Credit = 1 Experiment</strong>)
+                                (
+                                <strong>
+                                    1 Credit = {experimentsPerCredit}{' '}
+                                    {experimentsPerCredit === 1 ? 'Experiment' : 'Experiments'}
+                                </strong>
+                                {freeExperiments > 0 &&
+                                    `; sessions of up to ${freeExperiments} experiments are free while you have credits`}
+                                )
                             </>
                         )}{' '}
                         during the exploration. If this is your first session, we recommend starting
@@ -369,10 +381,24 @@ export default function RunSetup({ runid, onSubmitSuccess }: RunSetupProps) {
                         error={!!fieldErrors.nExperiments}
                         fullWidth
                     />
-                    {creditsEnabled && (
+                    {creditsEnabled && !outOfCredits && !creditsAccountError && (
                         <RemainingCreditsChip
-                            label={`Your credits after this run: ${creditsAvailable - settings.nExperiments}`}
+                            label={`Your credits after this run: ${creditsAfterRun}`}
                         />
+                    )}
+                    {creditsAccountError && <HelperText error>{creditsAccountError}</HelperText>}
+                    {outOfCredits && (
+                        <HelperText error>
+                            You have no credits left.{' '}
+                            {moreCreditsUrl && (
+                                <Link
+                                    href={moreCreditsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer">
+                                    Request more credits on Asta
+                                </Link>
+                            )}
+                        </HelperText>
                     )}
                 </FormControl>
                 <FormControl fullWidth>

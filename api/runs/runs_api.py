@@ -4,24 +4,53 @@ This module provides authenticated endpoints for users to create and manage
 their own autodiscovery experiment runs.
 """
 
+import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import asta
+from autodiscovery_jobs import DATASET_EXPIRY_DAYS, JobConfig, JobManager
+from autodiscovery_jobs.credits.base import CreditsAccountError, CreditsBackendError
+from autodiscovery_jobs.credits.settlement import needs_settlement, record_hold, settle_if_finished
+from autodiscovery_jobs.exceptions import (
+    DatasetExpiredError,
+    JobAlreadyExistsError,
+    JobNotFoundError,
+    StorageError,
+)
+from autodiscovery_jobs.keys import run_submission_key
+from autodiscovery_jobs.persistence import (
+    dataset_key,
+    delete_credit_hold_index,
+    get_shared_run_index,
+    get_userid_for_job,
+    read_rich_outputs,
+)
+from autodiscovery_jobs.run_details import (
+    RunCreditsMetadata,
+    RunDetails,
+    create_run_details,
+    get_run_details,
+    refresh_run_status,
+    update_run_details,
+)
+from autodiscovery_jobs.storage import get_store
 from flask import Blueprint, current_app, jsonify, request, url_for
 from utils.auth import (
     PermissionType,
     optional_enrollment,
     requires_auth,
 )
+from utils.auth.credentials import parse_caller_credentials
 from utils.credits import (
     ExperimentLimitExceededError,
     InsufficientCreditsError,
     InvalidExperimentCountError,
-    check_experiment_limits,
     get_job_stats,
+    validate_experiment_count,
 )
+from utils.credits_backend import get_credits_backend
 from utils.experiments import ExperimentTree
 from werkzeug.exceptions import BadRequest
 
@@ -64,34 +93,6 @@ from runs.models import (
     SubmitRunResponseModel,
     UploadDatasetResponseModel,
 )
-
-# Import autodiscovery_jobs when available
-try:
-    from autodiscovery_jobs import DATASET_EXPIRY_DAYS, JobConfig, JobManager
-    from autodiscovery_jobs.exceptions import (
-        DatasetExpiredError,
-        JobAlreadyExistsError,
-        JobNotFoundError,
-        StorageError,
-    )
-    from autodiscovery_jobs.persistence import (
-        dataset_key,
-        get_shared_run_index,
-        get_userid_for_job,
-        read_rich_outputs,
-    )
-    from autodiscovery_jobs.run_details import (
-        RunDetails,
-        create_run_details,
-        get_run_details,
-        refresh_run_status,
-        update_run_details,
-    )
-    from autodiscovery_jobs.storage import get_store
-
-    JOBS_AVAILABLE = True
-except ImportError:
-    JOBS_AVAILABLE = False
 
 # Max size of files that can be uploaded
 UPLOAD_MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024 * 1024  # 50GB default
@@ -138,13 +139,7 @@ def create() -> Blueprint:
 
         Returns:
             JobManager configured from environment variables.
-
-        Raises:
-            RuntimeError: If autodiscovery_jobs package is not available.
         """
-        if not JOBS_AVAILABLE:
-            raise RuntimeError("autodiscovery_jobs package not available")
-
         config = JobConfig.from_env()
         return JobManager(config)
 
@@ -548,6 +543,7 @@ def create() -> Blueprint:
             except Exception as e:
                 current_app.logger.error(f"Failed to refresh run status for {req.runid}: {e}")
                 run_details = get_run_details(req.userid, req.runid)
+            settle_if_finished(req.userid, req.runid, run_details, manager.config)
 
             # Get job stats
             try:
@@ -978,6 +974,7 @@ def create() -> Blueprint:
             raise BadRequest("runid is required")
 
         req = SubmitRunRequestModel(runid=runid_data, userid=userid)
+        backend_name = None
 
         try:
             manager = get_job_manager()
@@ -987,6 +984,11 @@ def create() -> Blueprint:
             if not metadata:
                 raise BadRequest("Run metadata not found. Please save run configuration first.")
 
+            # Recognize runs submitted before exclusive claims were introduced.
+            existing = get_run_details(req.userid, req.runid, manager.config, strict=True)
+            if existing is not None and existing.execution_id:
+                return jsonify({"error": "This run has already been submitted"}), 409
+
             datasets = metadata.get("datasets", [])
             # Preloaded datasets are copied in with this service's credentials, so
             # what is copied, and where it lands, comes from the registry only.
@@ -994,94 +996,129 @@ def create() -> Blueprint:
                 preloaded = [p for p in map(preloaded_datasets.resolve, datasets) if p]
             except preloaded_datasets.UnknownPreloadedDatasetError as e:
                 raise BadRequest(str(e)) from e
-            for dataset in preloaded:
+
+            credits_backend = get_credits_backend()
+            backend_name = credits_backend.name
+            auth_token, account_id = parse_caller_credentials(request)
+            store = get_store(manager.config)
+            claim_key = run_submission_key(req.userid, req.runid)
+            if not store.create_exclusive(claim_key, b""):
+                return jsonify({"error": "This run has already been submitted"}), 409
+
+            credits_metadata: RunCreditsMetadata = {}
+            try:
+                for dataset in preloaded:
+                    try:
+                        sync_preloaded_dataset(
+                            source_gs_url=dataset.source,
+                            config=manager.config,
+                            dest_key=dataset_key(req.userid, req.runid, dataset.filename),
+                        )
+                    except Exception as e:
+                        raise RuntimeError(f"Failed to prepare preloaded dataset: {e}") from e
+
+                intent = metadata.get("intent", "")
+                n_experiments = metadata.get("n_experiments")
+
+                if n_experiments is None:
+                    raise BadRequest("Number of Experiments is required in metadata")
+
+                # Data-library directories are mounted, not copied, so they must still
+                # exist at launch: user directories in the submitting user's own
+                # library, global ones in the global library.
+                datalib_dirs = metadata.get("datalib_dirs") or []
+                global_datalib_dirs = metadata.get("global_datalib_dirs") or []
+                for owner, selected, label in (
+                    (None, global_datalib_dirs, "Global data library"),
+                    (req.userid, datalib_dirs, "Data library"),
+                ):
+                    if not selected:
+                        continue
+                    try:
+                        missing = manager.missing_datalib_dirs(owner, selected)
+                    except ValueError as e:
+                        raise BadRequest(str(e)) from e
+                    if missing:
+                        noun = "directory" if len(missing) == 1 else "directories"
+                        raise BadRequest(f"{label} {noun} not found: {', '.join(missing)}")
+                if not datasets and not datalib_dirs and not global_datalib_dirs:
+                    raise BadRequest("Select at least one dataset or data library directory.")
+
+                validate_experiment_count(n_experiments)
+
+                # Build job parameters from metadata
+                job_params = {
+                    "n_experiments": n_experiments,
+                    "user_query": intent,
+                    "datalib_dirs": datalib_dirs,
+                    "global_datalib_dirs": global_datalib_dirs,
+                }
+
+                # Add optional parameters if present in metadata
+                # Filter out None and empty strings, but allow 0 and other valid values
+                optional_params = [
+                    "exploration_weight",
+                    "mcts_selection",
+                    "surprisal_width",
+                    "evidence_weight",
+                    "n_warmstart",
+                ]
+                for param in optional_params:
+                    value = metadata.get(param)
+                    if value is not None and value != "":
+                        job_params[param] = value
+
+                reservation = credits_backend.reserve(
+                    userid=req.userid,
+                    runid=req.runid,
+                    n_experiments=n_experiments,
+                    auth_token=auth_token,
+                    config=manager.config,
+                    account_id=account_id,
+                )
+                if reservation:
+                    credits_metadata = reservation.to_metadata()
+                record_hold(req.userid, req.runid, credits_metadata, manager.config)
+                execution_id = manager.run_job(req.userid, req.runid, **job_params)
+            except Exception:
+                if needs_settlement(credits_metadata):
+                    try:
+                        credits_backend.release(
+                            credits_metadata, reason="autodiscovery submit failed"
+                        )
+                    except Exception:
+                        current_app.logger.exception(
+                            "Could not release the hold for run %s", req.runid
+                        )
+                    delete_credit_hold_index(req.userid, req.runid, manager.config)
                 try:
-                    sync_preloaded_dataset(
-                        source_gs_url=dataset.source,
-                        config=manager.config,
-                        dest_key=dataset_key(req.userid, req.runid, dataset.filename),
-                    )
-                except Exception as e:
-                    current_app.logger.error(
-                        f"Failed to sync preloaded dataset {dataset.filename}: {e}"
-                    )
-                    return jsonify({"error": f"Failed to prepare preloaded dataset: {str(e)}"}), 500
+                    store.delete(claim_key)
+                except Exception:
+                    current_app.logger.exception("Could not clear the claim for run %s", req.runid)
+                raise
 
-            intent = metadata.get("intent", "")
-            n_experiments = metadata.get("n_experiments")
-
-            if n_experiments is None:
-                raise BadRequest("Number of Experiments is required in metadata")
-
-            # Data-library directories are mounted, not copied, so they must still
-            # exist at launch: user directories in the submitting user's own
-            # library, global ones in the global library.
-            datalib_dirs = metadata.get("datalib_dirs") or []
-            global_datalib_dirs = metadata.get("global_datalib_dirs") or []
-            for owner, selected, label in (
-                (None, global_datalib_dirs, "Global data library"),
-                (req.userid, datalib_dirs, "Data library"),
-            ):
-                if not selected:
-                    continue
-                try:
-                    missing = manager.missing_datalib_dirs(owner, selected)
-                except ValueError as e:
-                    raise BadRequest(str(e)) from e
-                if missing:
-                    noun = "directory" if len(missing) == 1 else "directories"
-                    raise BadRequest(f"{label} {noun} not found: {', '.join(missing)}")
-            if not datasets and not datalib_dirs and not global_datalib_dirs:
-                raise BadRequest("Select at least one dataset or data library directory.")
-
-            # Validate experiment count and sufficient credits before submission
-            check_experiment_limits(
-                n_experiments=n_experiments, userid=req.userid, config=manager.config
-            )
-
-            # Build job parameters from metadata
-            job_params = {
-                "n_experiments": n_experiments,
-                "user_query": intent,
-                "datalib_dirs": datalib_dirs,
-                "global_datalib_dirs": global_datalib_dirs,
+            updates = {
+                "execution_id": execution_id,
+                "status": "RUNNING",
+                "status_checked_at": datetime.now(UTC).isoformat(),
+                "origin_url": request.headers.get("Origin"),
+                "credits": credits_metadata or None,
             }
-
-            # Add optional parameters if present in metadata
-            # Filter out None and empty strings, but allow 0 and other valid values
-            optional_params = [
-                "exploration_weight",
-                "mcts_selection",
-                "surprisal_width",
-                "evidence_weight",
-                "n_warmstart",
-            ]
-            for param in optional_params:
-                value = metadata.get(param)
-                if value is not None and value != "":
-                    job_params[param] = value
-
-            execution_id = manager.run_job(req.userid, req.runid, **job_params)
-
-            # Record the origin the run was submitted from (e.g., localhost vs production)
-            origin_url = request.headers.get("Origin")
-
-            # Update run_details.json with execution_id and status
-            update_run_details(
-                req.userid,
-                req.runid,
-                {
-                    "execution_id": execution_id,
-                    "status": "RUNNING",
-                    "status_checked_at": datetime.now(UTC).isoformat(),
-                    "origin_url": origin_url,
-                },
-            )
-
-            # Get updated run_details to return to frontend
-            run_details = get_run_details(req.userid, req.runid)
-            if not run_details:
-                return jsonify({"error": "Failed to retrieve run details after submission"}), 500
+            try:
+                run_details = update_run_details(req.userid, req.runid, updates, manager.config)
+            except Exception:
+                current_app.logger.exception(
+                    "Could not record execution %s for run %s in run details",
+                    execution_id,
+                    req.runid,
+                )
+                # Keep the execution and hold readable even when updating run_details fails.
+                run_details = RunDetails.from_dict(
+                    {**(existing or RunDetails.create_new()).to_dict(), **updates}
+                )
+                store.write_text(
+                    claim_key, json.dumps(run_details.to_dict()), content_type="application/json"
+                )
 
             resp = SubmitRunResponseModel(
                 execution_id=execution_id,
@@ -1100,8 +1137,22 @@ def create() -> Blueprint:
 
         except InsufficientCreditsError as e:
             return jsonify(
-                {"error": e.message, "requested": e.requested, "available": e.available}
+                {
+                    "error": e.message,
+                    "requested": e.requested,
+                    "available": e.available,
+                    "backend": backend_name,
+                }
             ), 402  # Payment Required
+
+        except CreditsAccountError as e:
+            current_app.logger.warning(f"Credits backend could not identify {userid}: {e}")
+            return jsonify({"error": e.user_message}), 403
+
+        except CreditsBackendError as e:
+            # Fail closed: never start a run the credits backend could not bill.
+            current_app.logger.error(f"Credits backend unavailable on submit: {e}")
+            return jsonify({"error": "Credits service unavailable; try again shortly"}), 503
 
         except BadRequest as e:
             return jsonify({"error": e.description}), 400
@@ -1135,16 +1186,18 @@ def create() -> Blueprint:
         req = GetRunStatusRequestModel(runid=runid, userid=userid)
 
         try:
+            manager = get_job_manager()
             # Get run details with refreshed status
-            run_details = refresh_run_status(req.userid, req.runid)
+            run_details = refresh_run_status(req.userid, req.runid, manager.config)
             if not run_details:
                 return jsonify({"error": "Run details not found"}), 404
+            # Settle now if the run just ended; the scheduled sweep catches the rest.
+            settle_if_finished(req.userid, req.runid, run_details, manager.config)
 
             execution_status = None
 
             # If run has an execution_id, also fetch detailed Cloud Run status
             if run_details.execution_id:
-                manager = get_job_manager()
                 try:
                     execution_status = manager.get_job_status(run_details.execution_id)
                 except Exception as e:
@@ -1299,15 +1352,16 @@ def create() -> Blueprint:
             # Cancel the job
             manager.cancel_job(run_details.execution_id)
 
-            # Update run_details
-            update_run_details(
+            run_details = update_run_details(
                 req.userid,
                 req.runid,
                 {
                     "status": "CANCELLED",
                     "status_checked_at": datetime.now(UTC).isoformat(),
                 },
+                manager.config,
             )
+            settle_if_finished(req.userid, req.runid, run_details, manager.config)
 
             resp = CancelRunResponseModel(message="Run cancelled successfully")
             return jsonify(resp.model_dump()), 200

@@ -15,6 +15,8 @@ so a bucket and a data directory hold identical trees::
     datalib/<dirname>/...                               # global data library
     datalib/<dirname>/README.md                         # its description
     index/shared-runs/<jobid>                           # shared-run owner index
+    index/credit-holds-by-user/<userid>/<jobid>         # runs with unsettled credits
+    index/run-submissions/<userid>/<jobid>              # submission claims
 
 The job container sees ``users/<userid>/jobs/<jobid>/`` as a directory mounted
 at :data:`~autodiscovery_jobs.backends.base.JOB_MOUNT_ROOT`, and each data-library
@@ -99,3 +101,16 @@ def validate_datalib_dirname(dirname: str) -> str:
 def shared_run_index_key(jobid: str) -> str:
     """Key of the shared-run index entry naming a run's owner."""
     return f"index/shared-runs/{jobid}"
+
+
+CREDIT_HOLD_INDEX_PREFIX = "index/credit-holds-by-user/"
+
+
+def credit_hold_index_key(userid: str, jobid: str) -> str:
+    """Key of the entry marking a run whose credits hold is not yet settled."""
+    return f"{CREDIT_HOLD_INDEX_PREFIX}{userid}/{jobid}"
+
+
+def run_submission_key(userid: str, jobid: str) -> str:
+    """Key of the exclusive claim to submit one run."""
+    return f"index/run-submissions/{userid}/{jobid}"

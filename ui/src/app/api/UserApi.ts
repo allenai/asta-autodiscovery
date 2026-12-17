@@ -21,7 +21,6 @@ export interface ViewerCreditsFromApi {
     available: number; // Credits available for new jobs, assuming pending jobs are cancelled
     backend?: 'legacy' | 'asta'; // Which credits these are: AutoDiscovery's own or Asta's
     backend_explicit?: boolean; // True when CREDITS_BACKEND chose the backend, not CREDITS_ENABLED
-    asta_credits_start_date?: string | null; // YYYY-MM-DD the deployment starts using Asta credits
     experiments_per_credit?: number; // Pricing; a run costs creditsForExperiments(n, this)
     more_credits_url?: string | null; // Where a user out of credits requests more, if anywhere
     account_id?: string | null; // The viewer's id in the credits backend (their Asta user id)
